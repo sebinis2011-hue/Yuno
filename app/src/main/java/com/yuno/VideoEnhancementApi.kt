@@ -6,6 +6,8 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.Locale
 import java.util.Random
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 
 /** Community estimates and DeArrow branding fetched from their public, read-only APIs. */
 data class CommunityVotes(val likes: Long, val dislikes: Long)
@@ -127,12 +129,34 @@ object VideoEnhancementApi {
             .build()
         Net.client.newCall(request).execute().use { response ->
             if (response.code == 404) return JSONObject()
+            if (response.code == 429) {
+                throw EnhancementRateLimitException(parseRetryAfterMs(response.header("Retry-After")))
+            }
             if (!response.isSuccessful) throw IOException("Enhancement API returned HTTP ${response.code}")
             return JSONObject(response.body?.string() ?: throw IOException("Empty enhancement API response"))
         }
+    }
+
+    /** Parse either Retry-After's delta-seconds or its HTTP-date form. */
+    internal fun parseRetryAfterMs(value: String?, nowEpochMs: Long = System.currentTimeMillis()): Long {
+        val millis = value?.trim()?.toLongOrNull()?.let { it * 1_000L }
+            ?: value?.trim()?.let { raw ->
+                runCatching {
+                    ZonedDateTime.parse(raw, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() - nowEpochMs
+                }.getOrNull()
+            }
+            ?: DEFAULT_RATE_LIMIT_BACKOFF_MS
+        return millis.coerceIn(1_000L, MAX_RATE_LIMIT_BACKOFF_MS)
     }
 
     private fun requireValidVideoId(id: String) {
         require(id.matches(Regex("[A-Za-z0-9_-]{11}"))) { "Not a YouTube video ID" }
     }
 }
+
+internal class EnhancementRateLimitException(
+    val retryAfterMs: Long,
+) : IOException("Enhancement API rate limit; retry after ${retryAfterMs} ms")
+
+private const val DEFAULT_RATE_LIMIT_BACKOFF_MS = 5 * 60 * 1_000L
+private const val MAX_RATE_LIMIT_BACKOFF_MS = 24 * 60 * 60 * 1_000L
