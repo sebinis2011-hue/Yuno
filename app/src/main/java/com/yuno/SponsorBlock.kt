@@ -106,6 +106,14 @@ object SponsorBlock {
 
     fun cached(videoId: String): List<Segment>? = cache[videoId]
 
+    /** Replaces community results while retaining local suggestions that may have finished first. */
+    fun setCommunitySegments(videoId: String, community: List<Segment>) {
+        val local = forUi[videoId].orEmpty().filter { it.source == SegmentSource.LocalSuggestion }
+        forUi[videoId] = (community + local)
+            .distinctBy { Triple(it.source, it.startMs, it.endMs) }
+            .sortedBy { it.startMs }
+    }
+
     /** Adds on-device suggestions to the same player timeline without contacting SponsorBlock. */
     fun addLocalSuggestions(videoId: String, candidates: List<LocalSponsorCandidate>) {
         if (videoId.isBlank() || candidates.isEmpty()) return
