@@ -200,7 +200,18 @@ internal object VideoEnhancementScheduler {
         while (true) {
             val task = synchronized(lock) { queue.poll() } ?: return
             try {
-                val isRyd = task.key.startsWith(RYD_PREFIX)
+                val provider = providerFor(task.key)
+                val providerWait = synchronized(lock) {
+                    val elapsed = SystemClock.elapsedRealtime()
+                    val wall = System.currentTimeMillis()
+                    val memoryWait = (providerBlockedUntil[provider] ?: 0L) - elapsed
+                    val persistedUntil = preferences?.getLong(rateLimitKey(provider), 0L) ?: 0L
+                    maxOf(memoryWait, persistedUntil - wall).coerceAtLeast(0L)
+                }
+                // Tasks already queued before a 429 must obey the same provider-wide cooldown.
+                if (providerWait > 0L) delay(providerWait)
+
+                val isRyd = provider == "ryd"
                 val spacing = if (isRyd) RYD_MIN_REQUEST_SPACING_MS else MIN_REQUEST_SPACING_MS
                 val previousRequestAt = if (isRyd) lastRydRequestAt else lastRequestAt
                 val now = SystemClock.elapsedRealtime()
