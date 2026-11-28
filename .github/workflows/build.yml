@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - feat/repeat-ryd-dearrow
+      - feat/local-media-lyrics-history
   pull_request:
     branches:
       - main
