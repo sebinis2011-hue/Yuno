@@ -139,8 +139,9 @@ object VideoEnhancementApi {
 
     /** Parse either Retry-After's delta-seconds or its HTTP-date form. */
     internal fun parseRetryAfterMs(value: String?, nowEpochMs: Long = System.currentTimeMillis()): Long {
-        val millis = value?.trim()?.toLongOrNull()?.let { it * 1_000L }
-            ?: value?.trim()?.let { raw ->
+        val millis = value?.trim()?.toLongOrNull()?.let { seconds ->
+            seconds.coerceIn(1L, MAX_RATE_LIMIT_BACKOFF_MS / 1_000L) * 1_000L
+        } ?: value?.trim()?.let { raw ->
                 runCatching {
                     ZonedDateTime.parse(raw, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() - nowEpochMs
                 }.getOrNull()
