@@ -73,4 +73,16 @@
     <string name="settings_chapters_open_line">Picking a chapter leaves the list open, so you can go from one to the next</string>
     <string name="settings_auto_pip_title">Picture-in-picture when you leave</string>
     <string name="settings_auto_pip_line">Going home while a video plays keeps it playing in a small window</string>
+
+    <string name="settings_youtube_history_sync">Sync watch history to YouTube</string>
+    <string name="settings_youtube_history_sync_line">Send playback sessions to your signed-in YouTube account. Off: keep playback history only in Yuno.</string>
+    <string name="settings_history_import_title">Import an old watch history</string>
+    <string name="settings_history_import_line">Select Google Takeout's watch-history.json to merge it into Yuno's local history.</string>
+    <string name="settings_history_import_result">Imported %1$d older videos</string>
+    <string name="settings_history_import_error">Could not import this file. Select a Google Takeout watch-history.json file.</string>
+    <string name="settings_local_sponsor_detection">Yuno local sponsor detection</string>
+    <string name="settings_local_sponsor_detection_line">Find explicit sponsorship phrases in timed captions on this device. Suggestions require confirmation and are never auto-skipped.</string>
+    <string name="settings_community_sponsor_segments">Community SponsorBlock segments</string>
+    <string name="settings_community_sponsor_segments_line">Also look up timestamps submitted by the SponsorBlock community.</string>
+
 </resources>
