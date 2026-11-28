@@ -992,6 +992,7 @@ class PlayerState(private val scope: CoroutineScope) {
         blankUntilFrame = false
         coverWithPoster = false
         captions.clear()
+        lyrics.clear()
     }
 
     /**
