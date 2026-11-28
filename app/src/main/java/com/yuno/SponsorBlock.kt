@@ -50,9 +50,18 @@ object SponsorBlock {
         val label: String get() = str(labelRes)
     }
 
+    enum class SegmentSource { Community, LocalSuggestion }
+
     @Immutable
-    data class Segment(val uuid: String, val category: Category, val startMs: Long, val endMs: Long) {
-        val action get() = actionFor(category)
+    data class Segment(
+        val uuid: String,
+        val category: Category,
+        val startMs: Long,
+        val endMs: Long,
+        val source: SegmentSource = SegmentSource.Community,
+    ) {
+        // Local detections are suggestions, never silently skipped: transcript heuristics can be wrong.
+        val action get() = if (source == SegmentSource.LocalSuggestion) Action.Button else actionFor(category)
         val lengthMs get() = endMs - startMs
     }
 
@@ -97,8 +106,47 @@ object SponsorBlock {
 
     fun cached(videoId: String): List<Segment>? = cache[videoId]
 
+    /** Replaces community results while retaining local suggestions that may have finished first. */
+    fun setCommunitySegments(videoId: String, community: List<Segment>) {
+        val local = forUi[videoId].orEmpty().filter { it.source == SegmentSource.LocalSuggestion }
+        forUi[videoId] = (community + local)
+            .distinctBy { Triple(it.source, it.startMs, it.endMs) }
+            .sortedBy { it.startMs }
+    }
+
+    fun removeLocalSuggestions() {
+        for (videoId in forUi.keys.toList()) {
+            forUi[videoId] = forUi[videoId].orEmpty().filter { it.source != SegmentSource.LocalSuggestion }
+        }
+    }
+
+    fun removeCommunitySegments() {
+        for (videoId in forUi.keys.toList()) {
+            forUi[videoId] = forUi[videoId].orEmpty().filter { it.source == SegmentSource.LocalSuggestion }
+        }
+    }
+
+    /** Adds on-device suggestions to the same player timeline without contacting SponsorBlock. */
+    fun addLocalSuggestions(videoId: String, candidates: List<LocalSponsorCandidate>) {
+        if (videoId.isBlank() || candidates.isEmpty()) return
+        val existing = forUi[videoId].orEmpty()
+        val additions = candidates.map { candidate ->
+            Segment(
+                uuid = "local:${candidate.startMs}:${candidate.endMs}",
+                category = Category.Sponsor,
+                startMs = candidate.startMs,
+                endMs = candidate.endMs,
+                source = SegmentSource.LocalSuggestion,
+            )
+        }
+        forUi[videoId] = (existing + additions)
+            .distinctBy { Triple(it.source, it.startMs, it.endMs) }
+            .sortedBy { it.startMs }
+    }
+
     /** Blocking; call off the main thread. Never throws — no segments is a valid answer. */
     fun fetch(videoId: String): List<Segment> {
+        if (!MediaFeatureSettings.communitySponsorSegmentsEnabled) return emptyList()
         cache[videoId]?.let { return it }
         val segments = runCatching { request(videoId) }
             .onFailure { Log.w("Yuno", "SponsorBlock lookup failed for $videoId", it) }
