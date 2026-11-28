@@ -38,6 +38,7 @@ class YunoApplication : Application(), ImageLoaderFactory {
         MediaFeatureSettings.init(this)
         YouTubeHistorySync.init(this)
         CaptionTranslator.refresh()
+        LyricsStore.init(this)
         SearchHistory.init(this)
         ResumeStore.init(this)
         WatchHistory.init(this)
