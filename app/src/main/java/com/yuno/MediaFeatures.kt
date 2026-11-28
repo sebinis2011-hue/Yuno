@@ -104,10 +104,10 @@ data class LocalSponsorCandidate(
  */
 object LocalSponsorDetector {
     private val phrases = listOf(
-        Regex("""\\b(this video|this episode|today'?s video) is sponsored by\\b""", RegexOption.IGNORE_CASE),
-        Regex("""\\b(sponsored by|brought to you by|thanks to .* for sponsoring)\\b""", RegexOption.IGNORE_CASE),
-        Regex("""\\b(patrocinado por|este video cuenta con el patrocinio de|gracias a .* por patrocinar)\\b""", RegexOption.IGNORE_CASE),
-        Regex("""\\b(in collaboration with|paid partnership with|en colaboraci[oó]n con)\\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(this video|this episode|today'?s video) is sponsored by\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(sponsored by|brought to you by|thanks to .* for sponsoring)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(patrocinado por|este video cuenta con el patrocinio de|gracias a .* por patrocinar)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(in collaboration with|paid partnership with|en colaboraci[oó]n con)\b""", RegexOption.IGNORE_CASE),
     )
 
     fun detect(cues: List<CaptionCue>): List<LocalSponsorCandidate> {
@@ -155,8 +155,8 @@ object LocalSponsorDetector {
 
 /** Parses ordinary LRC files, including multiple timestamps and the optional global offset. */
 object LrcParser {
-    private val timestamp = Regex("""\\[(\\d{1,2}):(\\d{2})(?:\\.(\\d{1,3}))?]""")
-    private val offset = Regex("""(?im)^\\[offset:([+-]?\\d+)]\\s*$""")
+    private val timestamp = Regex("""\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?]""")
+    private val offset = Regex("""(?im)^\[offset:([+-]?\d+)]\s*$""")
 
     fun parse(text: String): List<CaptionCue> {
         val shiftMs = offset.find(text)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
