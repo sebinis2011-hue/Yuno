@@ -291,6 +291,10 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
     /** Per-Short cooldowns mirror the scheduler cache so the 150 ms playback tick never polls disk repeatedly. */
     private val voteRetryAt = HashMap<String, Long>()
     private val voteJobs = HashMap<String, Job>()
+    /** DeArrow's branding is loaded only after the visible Short has enough playback buffer. */
+    val communityBranding = mutableStateMapOf<String, DeArrowBranding>()
+    private val brandingRetryAt = HashMap<String, Long>()
+    private val brandingJobs = HashMap<String, Job>()
     private val watched = HashSet<String>()
     /** Short notes ("Sign in to like Shorts."), shown by the app shell. */
     var onMessage: (String) -> Unit = {}
@@ -676,15 +680,9 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
         // Links (streams and details), nearest first, a few at a time: this short, the next
         // ones, the one before.
         val curId = list[cur].id
-        list.getOrNull(cur + 1)?.id?.let { loadCommunityVotes(it, EnhancementPriority.Prefetch) }
         (listOf(cur) + (cur + 1..cur + LinksAhead) + (cur - 1)).forEach { i -> list.getOrNull(i)?.let { want(it.id) } }
 
         val now = assigned[cur]
-        // Promote the visible Short as soon as it starts playing; it outranks all speculative work.
-        loadCommunityVotes(
-            curId,
-            if (now?.exo?.isPlaying == true) EnhancementPriority.Playing else EnhancementPriority.Visible,
-        )
         if (now != null && !now.prepared) prepare(now, "on screen")
         now?.capMs = Long.MAX_VALUE
         pool.forEach { it.exo.playWhenReady = it === now && foreground && !userPaused && !covered && scrub == null }
@@ -696,6 +694,16 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
         val started = now == null || failed.containsKey(curId) || !foreground ||
             now.exo.currentPosition >= 1_000 || (userPaused && now.firstFrame)
         val nowOk = started && (now == null || failed.containsKey(curId) || now.loaded || now.lead >= LeadMs)
+        if (nowOk) {
+            // Visible metadata wins; speculative calls wait until the playing Short has a safe lead.
+            val priority = if (now?.exo?.isPlaying == true) EnhancementPriority.Playing else EnhancementPriority.Visible
+            loadCommunityVotes(curId, priority)
+            loadCommunityBranding(curId, priority)
+            list.getOrNull(cur + 1)?.id?.let { nextId ->
+                loadCommunityVotes(nextId, EnhancementPriority.Prefetch)
+                loadCommunityBranding(nextId, EnhancementPriority.Prefetch)
+            }
+        }
         var allBefore = now == null || failed.containsKey(curId) || now.loaded
         var previewBefore = nowOk
         for (i in cur + 1..cur + maxAhead) {
@@ -922,6 +930,36 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
                 voteRetryAt[id] = SystemClock.elapsedRealtime() + VideoEnhancementScheduler.RYD_FAILURE_RETRY_MS
             } finally {
                 voteJobs.remove(id)
+            }
+        }
+    }
+
+    /** DeArrow is deliberately secondary: wait for YouTube details, then for the Short's safe buffer. */
+    private fun loadCommunityBranding(id: String, priority: EnhancementPriority) {
+        if (!VideoEnhancements.deArrow || communityBranding.containsKey(id)) return
+        val now = SystemClock.elapsedRealtime()
+        if (now < (brandingRetryAt[id] ?: 0L)) return
+        if (brandingJobs[id]?.isActive == true) {
+            VideoEnhancementScheduler.promoteBranding(id, priority)
+            return
+        }
+        val item = details[id]?.item ?: return
+        if (item.title.isBlank()) return
+        brandingJobs[id] = scope.launch {
+            try {
+                val branding = VideoEnhancementScheduler.branding(
+                    id, item.thumbnail, item.durationSec, item.title, priority,
+                )
+                if (branding != null) communityBranding[id] = branding
+                val ttl = if (branding == null) VideoEnhancementScheduler.DEARROW_EMPTY_CACHE_TTL_MS
+                    else VideoEnhancementScheduler.DEARROW_CACHE_TTL_MS
+                brandingRetryAt[id] = SystemClock.elapsedRealtime() + ttl
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                Log.w(TAG, "shorts: DeArrow for $id", error)
+                brandingRetryAt[id] = SystemClock.elapsedRealtime() + VideoEnhancementScheduler.RYD_FAILURE_RETRY_MS
+            } finally {
+                brandingJobs.remove(id)
             }
         }
     }
@@ -1326,6 +1364,8 @@ private fun ShortsRail(shorts: ShortsState, page: Int, enabled: Boolean, modifie
     val context = LocalContext.current
     val item = shorts.items.getOrNull(page) ?: return
     val details = shorts.details[item.id]
+    val branding = shorts.communityBranding[item.id].takeIf { VideoEnhancements.deArrow }
+    val displayTitle = branding?.title ?: details?.item?.title.orEmpty()
     val account = shorts.accountStates[item.id]
     val liked = account?.like == LikeStatus.Like
     val disliked = account?.like == LikeStatus.Dislike
@@ -1420,7 +1460,7 @@ private fun ShortsRail(shorts: ShortsState, page: Int, enabled: Boolean, modifie
             Icon(YunoIcons.Lyrics, contentDescription = null, tint = Ink, modifier = Modifier.size(28.dp))
         }
         RailButton(enabled, "Share", onClick = {
-            shareLink(context, "https://youtube.com/shorts/${item.id}", details?.item?.title ?: "")
+            shareLink(context, "https://youtube.com/shorts/${item.id}", displayTitle)
         }) {
             Icon(SfIcons.Share, contentDescription = null, tint = Ink, modifier = Modifier.size(28.dp))
         }
@@ -1487,6 +1527,13 @@ private fun ShortsPager(shorts: ShortsState, overlayBottom: Dp, barProgress: () 
 private fun ShortPage(shorts: ShortsState, page: Int, overlayBottom: Dp, barProgress: () -> Float) {
     val item = shorts.items.getOrNull(page) ?: return
     val details = shorts.details[item.id]
+    val branding = shorts.communityBranding[item.id].takeIf { VideoEnhancements.deArrow }
+    val displayTitle = branding?.title ?: details?.item?.title.orEmpty()
+    val displayThumbnail = when {
+        branding?.useOriginalThumbnail == true -> details?.item?.thumbnail ?: item.thumbnail
+        !branding?.thumbnailUrl.isNullOrBlank() -> branding?.thumbnailUrl
+        else -> details?.item?.thumbnail ?: item.thumbnail
+    }
     val failure = shorts.failed[item.id]
     val aspect = shorts.aspects[item.id] ?: details?.aspect ?: (9f / 16f)
     val onScreen = shorts.index == page
@@ -1512,7 +1559,7 @@ private fun ShortPage(shorts: ShortsState, page: Int, overlayBottom: Dp, barProg
         if (wide) {
             // Either side: the short's own colours, blurred and dimmed.
             ResolvedThumbnail(
-                url = item.thumbnail, videoId = item.id, portrait = true, contentScale = ContentScale.Crop,
+                url = displayThumbnail, videoId = item.id, portrait = true, contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().blur(48.dp).graphicsLayer { alpha = 0.55f },
             )
         }
@@ -1526,7 +1573,7 @@ private fun ShortPage(shorts: ShortsState, page: Int, overlayBottom: Dp, barProg
                     .aspectFit(aspect)
                     .onGloballyPositioned { shorts.videoRects[page] = Rect(it.positionInRoot(), it.size.toSize()) },
             ) {
-                ResolvedThumbnail(url = item.thumbnail, videoId = item.id, portrait = true, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                ResolvedThumbnail(url = displayThumbnail, videoId = item.id, portrait = true, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 ShortVideo(shorts, page, Modifier.fillMaxSize())
             }
         }
@@ -1558,10 +1605,10 @@ private fun ShortPage(shorts: ShortsState, page: Int, overlayBottom: Dp, barProg
             }
             Column(Modifier.align(Alignment.BottomStart).then(textPlace).graphicsLayer { alpha = 1f - swell }) {
                 Text(details.item.channel, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = if (wide) 16.sp else 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, style = shade)
-                if (details.item.title.isNotBlank()) {
+                if (displayTitle.isNotBlank()) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        details.item.title, color = Ink, fontSize = if (wide) 19.sp else 14.sp, lineHeight = if (wide) 25.sp else 19.sp,
+                        displayTitle, color = Ink, fontSize = if (wide) 19.sp else 14.sp, lineHeight = if (wide) 25.sp else 19.sp,
                         fontWeight = if (wide) FontWeight.Bold else null, maxLines = if (wide) 5 else 3, overflow = TextOverflow.Ellipsis, style = shade,
                     )
                 }
