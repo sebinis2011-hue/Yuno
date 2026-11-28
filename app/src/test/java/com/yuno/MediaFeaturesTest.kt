@@ -1,0 +1,92 @@
+package com.yuno
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MediaFeaturesTest {
+    @Test
+    fun lrcParserSupportsOffsetAndMultipleTimestamps() {
+        val cues = LrcParser.parse(
+            """
+            [ar:Example]
+            [offset:+100]
+            [00:01.00]First line
+            [00:02.50][00:03.00]Second line
+            """.trimIndent(),
+        )
+
+        assertEquals(3, cues.size)
+        assertEquals(1_100L, cues[0].startMs)
+        assertEquals(2_600L, cues[1].startMs)
+        assertEquals(3_100L, cues[2].startMs)
+        assertEquals("Second line", cues[1].text)
+        assertEquals(2_600L, cues[0].endMs)
+    }
+
+    @Test
+    fun lrcParserIgnoresUntimedMetadataAndInvalidTimes() {
+        val cues = LrcParser.parse(
+            """
+            [ti:Example]
+            [ar:Artist]
+            [00:61.00]Invalid seconds
+            [01:02.3]Valid line
+            """.trimIndent(),
+        )
+
+        assertEquals(1, cues.size)
+        assertEquals(62_300L, cues.single().startMs)
+        assertEquals("Valid line", cues.single().text)
+    }
+
+    @Test
+    fun localSponsorDetectorSuggestsExplicitEnglishAndSpanishSponsorship() {
+        val english = LocalSponsorDetector.detect(
+            listOf(
+                CaptionCue(10_000, 11_000, "Before the announcement"),
+                CaptionCue(11_000, 13_000, "This video is sponsored by Example"),
+                CaptionCue(13_000, 15_000, "Thanks for supporting the channel"),
+            ),
+        )
+        val spanish = LocalSponsorDetector.detect(
+            listOf(
+                CaptionCue(20_000, 21_000, "Antes del anuncio"),
+                CaptionCue(21_000, 23_000, "Este video está patrocinado por Ejemplo"),
+                CaptionCue(23_000, 25_000, "Gracias por apoyar el canal"),
+            ),
+        )
+
+        assertEquals(1, english.size)
+        assertEquals(1, spanish.size)
+        assertTrue(english.single().confidence >= 0.9f)
+        assertTrue(spanish.single().startMs < spanish.single().endMs)
+    }
+
+    @Test
+    fun localSponsorDetectorDoesNotMatchOrdinaryMentions() {
+        val candidates = LocalSponsorDetector.detect(
+            listOf(
+                CaptionCue(1_000, 2_000, "I bought this camera last year"),
+                CaptionCue(2_000, 3_000, "It is useful for filming"),
+            ),
+        )
+        assertTrue(candidates.isEmpty())
+    }
+
+    @Test
+    fun localLyricsDraftDropsSoundCaptionsAndKeepsTimedLyrics() {
+        val draft = LocalLyricsDraft.fromTimedCaptions(
+            listOf(
+                CaptionCue(0, 1_000, "[Music]"),
+                CaptionCue(1_000, 2_000, "A lyric line"),
+                CaptionCue(2_000, 3_000, "A lyric line"),
+            ),
+        )
+
+        assertEquals(1, draft.size)
+        assertEquals("A lyric line", draft.single().text)
+        assertFalse(draft.single().sound)
+    }
+}
