@@ -123,7 +123,13 @@ class LyricsState(private val scope: CoroutineScope) {
     }
 
     fun setSourceLanguage(languageTag: String) {
-        sourceLanguageTag = languageTag.trim()
+        val normalized = languageTag.trim()
+        sourceLanguageTag = normalized
+        if (normalized.matches(Regex("[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*"))) {
+            videoId?.let { id ->
+                LyricsStore.read(id)?.first?.let { saved -> LyricsStore.write(id, saved, normalized) }
+            }
+        }
     }
 
     /** Creates an editable local lyrics draft from the current timed subtitle track. */
