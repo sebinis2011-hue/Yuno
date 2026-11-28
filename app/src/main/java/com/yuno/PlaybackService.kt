@@ -511,7 +511,7 @@ private class SponsorSkipper(private val player: ExoPlayer) : Player.Listener {
 
     private fun skip(videoId: String, segment: SponsorBlock.Segment) {
         // Settings are read at the moment of the skip, so changing them applies immediately.
-        if (!SponsorBlock.enabled || segment.action != SponsorBlock.Action.Auto) return
+        if (!SponsorBlock.enabled || !MediaFeatureSettings.communitySponsorSegmentsEnabled || segment.action != SponsorBlock.Action.Auto) return
         if (player.currentMediaItem?.mediaId != videoId) return
         if (player.currentPosition > segment.endMs - 500) return
         Log.i("Yuno", "SponsorBlock: skipping ${segment.category.key} ${segment.startMs}-${segment.endMs} in $videoId")
