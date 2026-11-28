@@ -1,5 +1,6 @@
 package com.yuno
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -51,6 +52,23 @@ class VideoEnhancementSchedulerTest {
                 ttl = VideoEnhancementScheduler.DEARROW_CACHE_TTL_MS,
             ),
         )
+    }
+
+    @Test fun retryAfterSupportsDeltaSeconds() {
+        assertEquals(30_000L, VideoEnhancementApi.parseRetryAfterMs("30", nowEpochMs = 0L))
+    }
+
+    @Test fun retryAfterSupportsHttpDate() {
+        val now = java.time.Instant.parse("2026-11-28T12:00:00Z").toEpochMilli()
+        assertEquals(
+            60_000L,
+            VideoEnhancementApi.parseRetryAfterMs("Sat, 28 Nov 2026 12:01:00 GMT", nowEpochMs = now),
+        )
+    }
+
+    @Test fun emptyVoteResultsAreCachedLongerThanAQuickSwipeSession() {
+        assertTrue(VideoEnhancementScheduler.RYD_EMPTY_CACHE_TTL_MS >= 6 * 60 * 60 * 1000L)
+        assertTrue(VideoEnhancementScheduler.DEARROW_EMPTY_CACHE_TTL_MS >= 12 * 60 * 60 * 1000L)
     }
 
     @Test fun cacheIsNotTrustedWhenDeviceClockMovesBackwards() {
