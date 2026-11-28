@@ -368,7 +368,13 @@ private class WatchTimeReporter(private val player: ExoPlayer) : Player.Listener
     }
 
     private fun onTick() {
-        if (!player.isPlaying) return
+        if (!player.isPlaying || !Account.signedIn || !YouTubeHistorySync.enabled) {
+            main.removeCallbacks(tick)
+            stretchFrom = null
+            starts.clear()
+            ends.clear()
+            return
+        }
         val now = player.currentPosition
         endStretch(now)
         stretchFrom = now
