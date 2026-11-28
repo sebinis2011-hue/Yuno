@@ -2,7 +2,10 @@ package com.yuno
 
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.annotation.StringRes
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -31,6 +34,9 @@ import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
@@ -228,6 +234,32 @@ private fun AccountRow(search: SettingsSearch, onOpen: (SettingsPage) -> Unit) {
 
 @Composable
 private fun PlaybackBody(player: PlayerState, search: SettingsSearch) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val importHistory = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val json = runCatching {
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            input.reader(Charsets.UTF_8).readText()
+                        } ?: error("Could not open the selected file")
+                    }
+                }
+                json.onSuccess { contents ->
+                    runCatching { WatchHistory.importTakeoutJson(contents) }
+                        .onSuccess { count ->
+                            Toast.makeText(context, context.getString(R.string.settings_history_import_result, count), Toast.LENGTH_LONG).show()
+                        }
+                        .onFailure {
+                            Toast.makeText(context, context.getString(R.string.settings_history_import_error), Toast.LENGTH_LONG).show()
+                        }
+                }.onFailure {
+                    Toast.makeText(context, context.getString(R.string.settings_history_import_error), Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
     val pipSupported = LocalPictureInPicture.current?.supported != false
     SearchableSettingsGroup(search, header = stringResource(R.string.settings_playback), footer = stringResource(R.string.settings_community_enhancements_credit)) {
         val seekTitle = stringResource(R.string.settings_seek_step_title)
@@ -240,6 +272,23 @@ private fun PlaybackBody(player: PlayerState, search: SettingsSearch) {
                 SeekStep.choices.map { stringResource(R.string.settings_seconds_short, it.toString()) },
                 SeekStep.choices.indexOf(SeekStep.seconds).coerceAtLeast(0),
             ) { SeekStep.set(SeekStep.choices[it]) }
+        }
+        val historySyncTitle = stringResource(R.string.settings_youtube_history_sync)
+        val historySyncLine = stringResource(R.string.settings_youtube_history_sync_line)
+        row(historySyncTitle, historySyncLine, "youtube", "watch history", "privacy") {
+            ToggleRow(Icons.Rounded.History, historySyncTitle, historySyncLine, YouTubeHistorySync.enabled) {
+                YouTubeHistorySync.setEnabled(it)
+            }
+        }
+        val importHistoryTitle = stringResource(R.string.settings_history_import_title)
+        val importHistoryLine = stringResource(R.string.settings_history_import_line)
+        row(importHistoryTitle, importHistoryLine, "google takeout", "watch-history.json", "old account") {
+            SettingsRow(
+                icon = Icons.Rounded.FileOpen,
+                title = importHistoryTitle,
+                subtitle = importHistoryLine,
+                onClick = { importHistory.launch(arrayOf("application/json", "text/json", "text/*")) },
+            )
         }
         val repeatTitle = stringResource(R.string.settings_repeat_one_title)
         val repeatLine = stringResource(R.string.settings_repeat_one_line)
@@ -385,6 +434,22 @@ private fun SponsorBlockBody(search: SettingsSearch) {
         val line = stringResource(R.string.ui_sponsorblock_line)
         row(title, line) {
             ToggleRow(SfIcons.FastForward, title, line, SponsorBlock.enabled) { SponsorBlock.updateEnabled(it) }
+        }
+        val localTitle = stringResource(R.string.settings_local_sponsor_detection)
+        val localLine = stringResource(R.string.settings_local_sponsor_detection_line)
+        row(localTitle, localLine, "on-device", "captions", "local analysis") {
+            ToggleRow(Icons.Rounded.AutoAwesome, localTitle, localLine, MediaFeatureSettings.localSponsorDetectionEnabled) {
+                MediaFeatureSettings.setLocalSponsorDetection(it)
+                if (!it) SponsorBlock.removeLocalSuggestions()
+            }
+        }
+        val communityTitle = stringResource(R.string.settings_community_sponsor_segments)
+        val communityLine = stringResource(R.string.settings_community_sponsor_segments_line)
+        row(communityTitle, communityLine, "sponsorblock", "community API") {
+            ToggleRow(SfIcons.FastForward, communityTitle, communityLine, MediaFeatureSettings.communitySponsorSegmentsEnabled) {
+                MediaFeatureSettings.setCommunitySponsorSegments(it)
+                if (!it) SponsorBlock.removeCommunitySegments()
+            }
         }
         SponsorBlock.Category.entries.forEach { category ->
             row(category.label, category.short, "sponsorblock") {
