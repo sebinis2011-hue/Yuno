@@ -252,7 +252,7 @@ internal object VideoEnhancementScheduler {
                         providerBlockedUntil[provider] = SystemClock.elapsedRealtime() + retryMs
                         preferences?.edit()
                             ?.putLong(rateLimitKey(provider), System.currentTimeMillis() + retryMs)
-                            ?.apply()
+                            ?.commit()
                     }
                     if (pending[task.key] === task) pending.remove(task.key)
                 }
