@@ -93,4 +93,18 @@
     <string name="player_not_interested_done">Got it. You\'ll see fewer videos like this</string>
     <string name="player_channel_not_recommended">You won\'t be recommended this channel</string>
     <string name="player_feedback_failed">Couldn\'t send that to YouTube. Try again</string>
+
+    <string name="video_lyrics">Lyrics</string>
+    <string name="lyrics_title">Lyrics</string>
+    <string name="lyrics_close">Close lyrics</string>
+    <string name="lyrics_import">Import LRC</string>
+    <string name="lyrics_empty">No local lyrics are saved for this video.</string>
+    <string name="lyrics_import_hint">Choose an .lrc file from this device. The file is kept locally and matched to this video.</string>
+    <string name="lyrics_import_error">Could not import these lyrics. Choose a valid timed .lrc file.</string>
+    <string name="lyrics_source_language">Source language tag</string>
+    <string name="lyrics_target_language">Target language tag</string>
+    <string name="lyrics_translate">Translate</string>
+    <string name="lyrics_original">Original</string>
+    <string name="lyrics_delete">Delete</string>
+
 </resources>
