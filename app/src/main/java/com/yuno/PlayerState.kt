@@ -336,6 +336,16 @@ class PlayerState(private val scope: CoroutineScope) {
                     originalDetailsItem = d.item
                     loadDeArrow(d.item)
                     captions.useTracks(d.captions)
+                    // Local, transcript-based sponsor suggestions never call external APIs or auto-skip.
+                    if (MediaFeatureSettings.localSponsorDetectionEnabled) {
+                        scope.launch {
+                            val track = d.captions.firstOrNull { it.auto } ?: d.captions.firstOrNull()
+                            val cues = track?.let { runCatching { CaptionFiles.load(it) }.getOrNull() }.orEmpty()
+                            if (current?.id == item.id && MediaFeatureSettings.localSponsorDetectionEnabled) {
+                                SponsorBlock.addLocalSuggestions(item.id, LocalSponsorDetector.detect(cues))
+                            }
+                        }
+                    }
                     // The player takes the video's shape before its first frame arrives.
                     if (!aspectFromFrames) d.aspect?.let { videoAspect = it }
                     // Comments wait for the stream data: their request duplicates the video
