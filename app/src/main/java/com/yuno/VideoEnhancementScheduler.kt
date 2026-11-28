@@ -33,7 +33,7 @@ internal object VideoEnhancementScheduler {
     // A 404/no-vote answer should not be requested again every five minutes while scrolling.
     internal const val RYD_EMPTY_CACHE_TTL_MS = 6 * 60 * 60 * 1000L
     internal const val DEARROW_EMPTY_CACHE_TTL_MS = 12 * 60 * 60 * 1000L
-    internal const val RYD_FAILURE_RETRY_MS = 45 * 1000L
+    internal const val ENHANCEMENT_FAILURE_RETRY_MS = 45 * 1000L
     private const val MIN_REQUEST_SPACING_MS = 350L
     internal const val RYD_MIN_REQUEST_SPACING_MS = 750L
     internal const val RYD_MAX_DAILY_REQUESTS = 9_000
@@ -244,7 +244,7 @@ internal object VideoEnhancementScheduler {
             } catch (error: Exception) {
                 Log.w(TAG, "request failed: ${task.key}", error)
                 val retryMs = (error as? EnhancementRateLimitException)?.retryAfterMs
-                    ?: RYD_FAILURE_RETRY_MS
+                    ?: ENHANCEMENT_FAILURE_RETRY_MS
                 synchronized(lock) {
                     retryAfter[task.key] = SystemClock.elapsedRealtime() + retryMs
                     if (error is EnhancementRateLimitException) {
