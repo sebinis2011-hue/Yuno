@@ -311,7 +311,7 @@ private class WatchTimeReporter(private val player: ExoPlayer) : Player.Listener
         if (id == videoId) return
         finish()
         videoId = id
-        if (id == null || !Account.signedIn) return
+        if (id == null || !Account.signedIn || !YouTubeHistorySync.enabled) return
         startedAt = android.os.SystemClock.elapsedRealtime()
         if (player.isPlaying) startStretch()
         io.execute {
@@ -322,7 +322,7 @@ private class WatchTimeReporter(private val player: ExoPlayer) : Player.Listener
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
-        if (videoId == null || !Account.signedIn) return
+        if (videoId == null || !Account.signedIn || !YouTubeHistorySync.enabled) return
         if (isPlaying) {
             startStretch()
         } else {
@@ -378,6 +378,7 @@ private class WatchTimeReporter(private val player: ExoPlayer) : Player.Listener
 
     /** Sends what has been played since the last ping (kept for later until the session exists). */
     private fun send(playing: Boolean, final: Boolean) {
+        if (!YouTubeHistorySync.enabled) { starts.clear(); ends.clear(); return }
         val s = session ?: return
         if (starts.isEmpty() && !final) return
         pings++
