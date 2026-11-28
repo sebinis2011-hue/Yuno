@@ -522,11 +522,14 @@ class PlayerState(private val scope: CoroutineScope) {
     }
 
     /** RYD needs only the public video ID, so queue it as visible metadata without blocking playback. */
-    private fun loadCommunityVotes(item: VideoItem) {
+    private fun loadCommunityVotes(
+        item: VideoItem,
+        priority: EnhancementPriority = EnhancementPriority.Visible,
+    ) {
         if (!VideoEnhancements.returnYouTubeDislike) return
         scope.launch {
             val votes = runCatching {
-                VideoEnhancementScheduler.votes(item.id, EnhancementPriority.Visible)
+                VideoEnhancementScheduler.votes(item.id, priority)
             }.onFailure { Log.w(TAG, "Return YouTube Dislike for ${item.id}", it) }.getOrNull()
             if (current?.id == item.id && VideoEnhancements.returnYouTubeDislike) {
                 communityDislikes = votes?.dislikes ?: -1L
@@ -535,12 +538,15 @@ class PlayerState(private val scope: CoroutineScope) {
     }
 
     /** DeArrow waits for the resolved title, thumbnail and duration, but not for playback to finish loading. */
-    private fun loadDeArrow(item: VideoItem) {
+    private fun loadDeArrow(
+        item: VideoItem,
+        priority: EnhancementPriority = EnhancementPriority.Visible,
+    ) {
         if (!VideoEnhancements.deArrow) return
         scope.launch {
             val branding = runCatching {
                 VideoEnhancementScheduler.branding(
-                    item.id, item.thumbnail, item.durationSec, item.title, EnhancementPriority.Visible,
+                    item.id, item.thumbnail, item.durationSec, item.title, priority,
                 )
             }.onFailure { Log.w(TAG, "DeArrow for ${item.id}", it) }.getOrNull() ?: return@launch
             if (current?.id != item.id || !VideoEnhancements.deArrow) return@launch
@@ -560,14 +566,18 @@ class PlayerState(private val scope: CoroutineScope) {
     fun setReturnYouTubeDislike(on: Boolean) {
         VideoEnhancements.updateReturnYouTubeDislike(on)
         communityDislikes = -1L
-        current?.takeIf { on }?.let(::loadCommunityVotes)
+        current?.takeIf { on }?.let {
+            loadCommunityVotes(it, if (firstFrameRendered) EnhancementPriority.Playing else EnhancementPriority.Visible)
+        }
     }
 
     fun setDeArrow(on: Boolean) {
         VideoEnhancements.updateDeArrow(on)
         val item = current ?: return
         if (on) {
-            details?.takeIf { it.item.id == item.id }?.item?.let(::loadDeArrow)
+            details?.takeIf { it.item.id == item.id }?.item?.let {
+                loadDeArrow(it, if (firstFrameRendered) EnhancementPriority.Playing else EnhancementPriority.Visible)
+            }
         } else {
             val original = originalDetailsItem ?: return
             current = original
