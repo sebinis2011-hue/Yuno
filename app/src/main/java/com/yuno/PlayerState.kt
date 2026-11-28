@@ -178,6 +178,7 @@ class PlayerState(private val scope: CoroutineScope) {
 
     /** The open video's captions (Captions.kt). */
     val captions = CaptionsState(scope) { controller?.currentPosition ?: positionMs }
+    val lyrics = LyricsState(scope)
 
     // ── Signed-in account state for the open video (full sync) ──
     /** Like/subscribe state from the account; null while loading or signed out. */
@@ -316,6 +317,7 @@ class PlayerState(private val scope: CoroutineScope) {
         comments.clearFor(item.id)
         liveChat.stop()
         captions.clear()
+        lyrics.load(item.id)
         accountState = null
         inWatchLater = false
         // Local Library history (guest + signed-in backup); YouTube's own history still needs sign-in.
