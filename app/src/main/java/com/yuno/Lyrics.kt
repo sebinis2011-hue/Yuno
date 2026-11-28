@@ -121,6 +121,10 @@ class LyricsState(private val scope: CoroutineScope) {
         }
     }
 
+    fun setSourceLanguage(languageTag: String) {
+        sourceLanguageTag = languageTag.trim()
+    }
+
     fun showOriginal() {
         translationJob?.cancel()
         translating = false
