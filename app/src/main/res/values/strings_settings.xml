@@ -80,4 +80,16 @@
     <string name="settings_dearrow_title">DeArrow titles and thumbnails</string>
     <string name="settings_dearrow_line">Use trusted community-submitted titles and video thumbnails in the player</string>
     <string name="settings_community_enhancements_credit">Dislike counts are estimates from Return YouTube Dislike. Community titles and thumbnails are provided by DeArrow. These services receive the public video ID; Yuno does not send your account details.</string>
+
+    <string name="settings_youtube_history_sync">Sync watch history to YouTube</string>
+    <string name="settings_youtube_history_sync_line">Send playback sessions to your signed-in YouTube account. Off: keep playback history only in Yuno.</string>
+    <string name="settings_history_import_title">Import an old watch history</string>
+    <string name="settings_history_import_line">Select Google Takeout's watch-history.json to merge it into Yuno's local history.</string>
+    <string name="settings_history_import_result">Imported %1$d older videos</string>
+    <string name="settings_history_import_error">Could not import this file. Select a Google Takeout watch-history.json file.</string>
+    <string name="settings_local_sponsor_detection">Yuno local sponsor detection</string>
+    <string name="settings_local_sponsor_detection_line">Find explicit sponsorship phrases in timed captions on this device. Suggestions require confirmation and are never auto-skipped.</string>
+    <string name="settings_community_sponsor_segments">Community SponsorBlock segments</string>
+    <string name="settings_community_sponsor_segments_line">Also look up timestamps submitted by the SponsorBlock community.</string>
+
 </resources>
