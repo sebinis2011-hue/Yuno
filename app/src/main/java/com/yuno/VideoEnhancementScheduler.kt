@@ -30,7 +30,9 @@ internal object VideoEnhancementScheduler {
     // RYD's own database refreshes dislike data only every 2–3 days; keep a local result for a day.
     internal const val RYD_CACHE_TTL_MS = 24 * 60 * 60 * 1000L
     internal const val DEARROW_CACHE_TTL_MS = 24 * 60 * 60 * 1000L
-    internal const val RYD_EMPTY_CACHE_TTL_MS = 5 * 60 * 1000L
+    // A 404/no-vote answer should not be requested again every five minutes while scrolling.
+    internal const val RYD_EMPTY_CACHE_TTL_MS = 6 * 60 * 60 * 1000L
+    internal const val DEARROW_EMPTY_CACHE_TTL_MS = 12 * 60 * 60 * 1000L
     internal const val RYD_FAILURE_RETRY_MS = 45 * 1000L
     private const val MIN_REQUEST_SPACING_MS = 350L
     internal const val RYD_MIN_REQUEST_SPACING_MS = 750L
@@ -38,6 +40,8 @@ internal object VideoEnhancementScheduler {
     private const val UTC_DAY_MS = 24 * 60 * 60 * 1000L
     private const val RYD_DAY_KEY = "ryd_request_day_utc"
     private const val RYD_COUNT_KEY = "ryd_request_count"
+    private const val RYD_RATE_LIMIT_KEY = "retry_at_ryd"
+    private const val DEARROW_RATE_LIMIT_KEY = "retry_at_dearrow"
     private const val MAX_CACHE_ENTRIES = 512
     private const val PREFS = "video_enhancement_cache"
     private const val RYD_PREFIX = "cache_ryd_"
@@ -63,6 +67,7 @@ internal object VideoEnhancementScheduler {
     /** A higher-priority request can arrive while its first caller is still reading disk cache. */
     private val priorityOverrides = HashMap<String, Int>()
     private val retryAfter = HashMap<String, Long>()
+    private val providerBlockedUntil = HashMap<String, Long>()
     private val wakeups = Channel<Unit>(Channel.CONFLATED)
     private val workerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var preferences: SharedPreferences? = null
@@ -106,9 +111,15 @@ internal object VideoEnhancementScheduler {
         store = { writeBranding(videoId, it as DeArrowBranding?) },
     )
 
-    /** Raises a queued Shorts vote lookup from speculative to visible without adding another call. */
-    fun promoteVotes(videoId: String, priority: EnhancementPriority) {
-        val key = RYD_PREFIX + videoId
+    /** Raises a queued request without creating another API call. */
+    fun promoteVotes(videoId: String, priority: EnhancementPriority) =
+        promote(RYD_PREFIX + videoId, priority)
+
+    /** DeArrow prefetches can be promoted when their Short becomes visible. */
+    fun promoteBranding(videoId: String, priority: EnhancementPriority) =
+        promote(DEARROW_PREFIX + videoId, priority)
+
+    private fun promote(key: String, priority: EnhancementPriority) {
         synchronized(lock) {
             val task = pending[key]
             if (task == null) {
@@ -136,9 +147,19 @@ internal object VideoEnhancementScheduler {
             return cached.value
         }
 
-        // A failed request is retried after a short cooldown, not on every re-entry to a feed.
+        // Back off per video after transient failures and per provider after HTTP 429.
+        // The provider deadline is persisted so relaunching the app cannot bypass Retry-After.
         val waitForRetry = synchronized(lock) {
-            ((retryAfter[key] ?: 0L) - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val nowWall = System.currentTimeMillis()
+            val provider = providerFor(key)
+            val savedUntil = preferences?.getLong(rateLimitKey(provider), 0L) ?: 0L
+            val persistedWait = (savedUntil - nowWall).coerceAtLeast(0L)
+            val providerWait = maxOf(
+                providerBlockedUntil[provider]?.minus(nowElapsed)?.coerceAtLeast(0L) ?: 0L,
+                persistedWait,
+            )
+            maxOf((retryAfter[key] ?: 0L) - nowElapsed, providerWait).coerceAtLeast(0L)
         }
         if (waitForRetry > 0L) delay(waitForRetry)
 
@@ -211,8 +232,17 @@ internal object VideoEnhancementScheduler {
                 task.result.complete(value)
             } catch (error: Exception) {
                 Log.w(TAG, "request failed: ${task.key}", error)
+                val retryMs = (error as? EnhancementRateLimitException)?.retryAfterMs
+                    ?: RYD_FAILURE_RETRY_MS
                 synchronized(lock) {
-                    retryAfter[task.key] = SystemClock.elapsedRealtime() + RYD_FAILURE_RETRY_MS
+                    retryAfter[task.key] = SystemClock.elapsedRealtime() + retryMs
+                    if (error is EnhancementRateLimitException) {
+                        val provider = providerFor(task.key)
+                        providerBlockedUntil[provider] = SystemClock.elapsedRealtime() + retryMs
+                        preferences?.edit()
+                            ?.putLong(rateLimitKey(provider), System.currentTimeMillis() + retryMs)
+                            ?.apply()
+                    }
                     if (pending[task.key] === task) pending.remove(task.key)
                 }
                 task.result.completeExceptionally(error)
@@ -237,6 +267,12 @@ internal object VideoEnhancementScheduler {
         val now = System.currentTimeMillis()
         return UTC_DAY_MS - (now % UTC_DAY_MS)
     }
+
+    private fun providerFor(key: String): String =
+        if (key.startsWith(RYD_PREFIX)) "ryd" else "dearrow"
+
+    private fun rateLimitKey(provider: String): String =
+        if (provider == "ryd") RYD_RATE_LIMIT_KEY else DEARROW_RATE_LIMIT_KEY
 
     internal fun canUseRydBudget(requestsToday: Int): Boolean =
         requestsToday >= 0 && requestsToday < RYD_MAX_DAILY_REQUESTS
@@ -296,7 +332,9 @@ internal object VideoEnhancementScheduler {
             return null
         }
         val at = json.optLong("at", 0L)
-        val ttl = if (json.optBoolean("found", false)) successTtl else RYD_EMPTY_CACHE_TTL_MS
+        val emptyTtl = if (key.startsWith(DEARROW_PREFIX)) DEARROW_EMPTY_CACHE_TTL_MS
+            else RYD_EMPTY_CACHE_TTL_MS
+        val ttl = if (json.optBoolean("found", false)) successTtl else emptyTtl
         if (!isCacheFresh(at, System.currentTimeMillis(), ttl)) {
             preferences?.edit()?.remove(key)?.apply()
             return null
