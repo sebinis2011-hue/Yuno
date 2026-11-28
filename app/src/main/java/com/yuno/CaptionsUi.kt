@@ -702,7 +702,7 @@ fun LyricsPanel(state: PlayerState, partialTop: Dp, onClose: () -> Unit) {
                         Text(stringResource(R.string.lyrics_source_language), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                         BasicTextField(
                             value = sourceLanguage,
-                            onValueChange = { sourceLanguage = it },
+                            onValueChange = { sourceLanguage = it; lyrics.setSourceLanguage(it) },
                             singleLine = true,
                             textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp),
                             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
