@@ -143,14 +143,17 @@ object WatchHistory {
             )
         }.sortedByDescending { it.first }
 
-        val known = videos.mapTo(HashSet()) { it.id }
+        val existingIds = videos.mapTo(HashSet()) { it.id }
+        val known = existingIds.toMutableSet()
         val additions = imported.map { it.second }.filter { known.add(it.id) }
         if (additions.isEmpty()) return 0
 
         val merged = (videos + additions).take(MAX)
+        val addedCount = merged.count { it.id !in existingIds }
+        if (addedCount == 0) return 0
         videos = merged
         persist(merged)
-        return minOf(additions.size, MAX - (merged.size - additions.size).coerceAtLeast(0))
+        return addedCount
     }
 
     private fun takeoutVideoId(rawUrl: String): String? = runCatching {
