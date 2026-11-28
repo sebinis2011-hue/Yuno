@@ -1,5 +1,13 @@
 package com.yuno
 
+import androidx.compose.material3.TextButton
+
+import androidx.activity.result.contract.ActivityResultContracts
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+
+import android.widget.Toast
+
 import android.view.accessibility.CaptioningManager
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -638,5 +646,108 @@ fun CaptionPreview() {
                 CaptionText(sample, look, px)
             }
         }
+    }
+}
+
+/** Local, time-synchronized lyrics. The imported LRC stays on-device and is keyed to this video. */
+@Composable
+fun LyricsPanel(state: PlayerState, partialTop: Dp, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val lyrics = state.lyrics
+    var sourceLanguage by rememberSaveable(lyrics.videoId) { mutableStateOf(lyrics.sourceLanguageTag) }
+    var targetLanguage by rememberSaveable(lyrics.videoId) { mutableStateOf(CaptionSettings.appLanguage) }
+
+    val importLrc = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val content = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    input.reader(Charsets.UTF_8).readText()
+                } ?: error("Could not open the selected file")
+            }
+            content.onSuccess { text ->
+                runCatching { lyrics.importLrc(text, sourceLanguage) }
+                    .onSuccess { sourceLanguage = lyrics.sourceLanguageTag }
+                    .onFailure {
+                        Toast.makeText(context, it.message ?: context.getString(R.string.lyrics_import_error), Toast.LENGTH_LONG).show()
+                    }
+            }.onFailure {
+                Toast.makeText(context, context.getString(R.string.lyrics_import_error), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    PlayerPanel(
+        partialTop = partialTop,
+        onClose = onClose,
+        closeLabel = stringResource(R.string.lyrics_close),
+        title = {
+            Text(stringResource(R.string.lyrics_title), fontFamily = RoundedHeavy, fontWeight = FontWeight.ExtraBold, fontSize = 21.sp)
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { importLrc.launch(arrayOf("text/*", "application/x-lrc", "*/*")) }) {
+                Text(stringResource(R.string.lyrics_import))
+            }
+        },
+    ) { listModifier ->
+        val original = lyrics.original
+        if (original.isNullOrEmpty()) {
+            Column(Modifier.fillMaxWidth().padding(20.dp)) {
+                Text(stringResource(R.string.lyrics_empty), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+                Spacer(Modifier.height(12.dp))
+                Text(stringResource(R.string.lyrics_import_hint), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+            }
+        } else {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.lyrics_source_language), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                        BasicTextField(
+                            value = sourceLanguage,
+                            onValueChange = { sourceLanguage = it },
+                            singleLine = true,
+                            textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp),
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(10.dp),
+                        )
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.lyrics_target_language), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                        BasicTextField(
+                            value = targetLanguage,
+                            onValueChange = { targetLanguage = it },
+                            singleLine = true,
+                            textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp),
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(10.dp),
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { lyrics.translateTo(targetLanguage) }, enabled = !lyrics.translating) {
+                        Text(stringResource(R.string.lyrics_translate))
+                    }
+                    TextButton(onClick = lyrics::showOriginal, enabled = lyrics.translated != null || lyrics.translating) {
+                        Text(stringResource(R.string.lyrics_original))
+                    }
+                    TextButton(onClick = lyrics::delete) {
+                        Text(stringResource(R.string.lyrics_delete))
+                    }
+                    if (lyrics.translating) {
+                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    }
+                }
+                lyrics.error?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp))
+                }
+            }
+            val cues = lyrics.displayCues.orEmpty()
+            if (cues.isNotEmpty()) {
+                Box(listModifier) {
+                    TranscriptList(state, cues, "") {}
+                }
+            } else {
+                TranscriptNote(stringResource(R.string.lyrics_empty))
+            }
+        }
+        Spacer(Modifier.fillMaxWidth().windowInsetsBottomHeight(WindowInsets.navigationBars))
     }
 }
