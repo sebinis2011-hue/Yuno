@@ -58,4 +58,16 @@
     <string name="settings_chapters_open_line">Al elegir un capítulo, la lista sigue abierta para pasar de uno a otro</string>
     <string name="settings_auto_pip_title">Imagen en imagen al salir</string>
     <string name="settings_auto_pip_line">Si vas a la pantalla de inicio con un vídeo en marcha, sigue en una ventana pequeña</string>
+
+    <string name="settings_youtube_history_sync">Sincronizar el historial con YouTube</string>
+    <string name="settings_youtube_history_sync_line">Enviar las sesiones de reproducción a tu cuenta de YouTube. Desactivado: el historial permanece solo en Yuno.</string>
+    <string name="settings_history_import_title">Importar un historial antiguo</string>
+    <string name="settings_history_import_line">Selecciona el archivo watch-history.json de Google Takeout para combinarlo con el historial local de Yuno.</string>
+    <string name="settings_history_import_result">Se importaron %1$d vídeos antiguos</string>
+    <string name="settings_history_import_error">No se pudo importar el archivo. Selecciona watch-history.json de Google Takeout.</string>
+    <string name="settings_local_sponsor_detection">Detección local de patrocinios de Yuno</string>
+    <string name="settings_local_sponsor_detection_line">Busca frases explícitas de patrocinio en subtítulos sincronizados en este dispositivo. Las sugerencias requieren confirmación y nunca se saltan automáticamente.</string>
+    <string name="settings_community_sponsor_segments">Segmentos comunitarios de SponsorBlock</string>
+    <string name="settings_community_sponsor_segments_line">También consulta los tiempos enviados por la comunidad de SponsorBlock.</string>
+
 </resources>
