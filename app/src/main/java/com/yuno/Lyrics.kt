@@ -10,6 +10,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 /** Local LRC source files, keyed by YouTube video ID. No lyrics text is uploaded. */
 object LyricsStore {
@@ -123,6 +124,20 @@ class LyricsState(private val scope: CoroutineScope) {
 
     fun setSourceLanguage(languageTag: String) {
         sourceLanguageTag = languageTag.trim()
+    }
+
+    /** Creates an editable local lyrics draft from the current timed subtitle track. */
+    fun importTimedCaptionDraft(cues: List<CaptionCue>, sourceLanguage: String = sourceLanguageTag) {
+        val draft = LocalLyricsDraft.fromTimedCaptions(cues)
+        require(draft.isNotEmpty()) { "The current subtitle track contains no usable lyric lines." }
+        val lrc = draft.joinToString("\n") { cue ->
+            val centiseconds = cue.startMs.coerceAtLeast(0L) / 10L
+            val minutes = centiseconds / 6_000L
+            val seconds = (centiseconds / 100L) % 60L
+            val fraction = centiseconds % 100L
+            String.format(Locale.ROOT, "[%02d:%02d.%02d]%s", minutes, seconds, fraction, cue.text)
+        }
+        importLrc(lrc, sourceLanguage)
     }
 
     fun showOriginal() {
