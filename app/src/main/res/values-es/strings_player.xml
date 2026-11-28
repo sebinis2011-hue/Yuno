@@ -107,4 +107,5 @@
     <string name="lyrics_original">Original</string>
     <string name="lyrics_delete">Eliminar</string>
 
+    <string name="lyrics_from_captions">Crear borrador desde los subtítulos actuales</string>
 </resources>
