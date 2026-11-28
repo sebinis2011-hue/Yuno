@@ -927,7 +927,7 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 Log.w(TAG, "shorts: Return YouTube Dislike votes for $id", error)
-                voteRetryAt[id] = SystemClock.elapsedRealtime() + VideoEnhancementScheduler.RYD_FAILURE_RETRY_MS
+                voteRetryAt[id] = SystemClock.elapsedRealtime() + VideoEnhancementScheduler.ENHANCEMENT_FAILURE_RETRY_MS
             } finally {
                 voteJobs.remove(id)
             }
@@ -957,7 +957,7 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 Log.w(TAG, "shorts: DeArrow for $id", error)
-                brandingRetryAt[id] = SystemClock.elapsedRealtime() + VideoEnhancementScheduler.RYD_FAILURE_RETRY_MS
+                brandingRetryAt[id] = SystemClock.elapsedRealtime() + VideoEnhancementScheduler.ENHANCEMENT_FAILURE_RETRY_MS
             } finally {
                 brandingJobs.remove(id)
             }
