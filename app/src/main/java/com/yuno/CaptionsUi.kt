@@ -676,6 +676,11 @@ fun LyricsPanel(state: PlayerState, partialTop: Dp, onClose: () -> Unit) {
         }
     }
 
+    DisposableEffect(state.captions) {
+        state.captions.setTranscript(true)
+        onDispose { state.captions.setTranscript(false) }
+    }
+
     PlayerPanel(
         partialTop = partialTop,
         onClose = onClose,
@@ -693,6 +698,14 @@ fun LyricsPanel(state: PlayerState, partialTop: Dp, onClose: () -> Unit) {
             Column(Modifier.fillMaxWidth().padding(20.dp)) {
                 Text(stringResource(R.string.lyrics_empty), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
                 Spacer(Modifier.height(12.dp))
+                val subtitleDraft = state.captions.cues.orEmpty()
+                if (subtitleDraft.isNotEmpty()) {
+                    TextButton(onClick = {
+                        runCatching { lyrics.importTimedCaptionDraft(subtitleDraft, state.captions.videoLanguage ?: sourceLanguage) }
+                            .onFailure { Toast.makeText(context, it.message ?: context.getString(R.string.lyrics_import_error), Toast.LENGTH_LONG).show() }
+                            .onSuccess { sourceLanguage = lyrics.sourceLanguageTag }
+                    }) { Text(stringResource(R.string.lyrics_from_captions)) }
+                }
                 Text(stringResource(R.string.lyrics_import_hint), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
             }
         } else {
