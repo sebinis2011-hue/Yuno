@@ -521,12 +521,12 @@ class PlayerState(private val scope: CoroutineScope) {
         }
     }
 
-    /** RYD needs only the public video ID, so start it as soon as the item is opened. */
+    /** RYD needs only the public video ID, so queue it as visible metadata without blocking playback. */
     private fun loadCommunityVotes(item: VideoItem) {
         if (!VideoEnhancements.returnYouTubeDislike) return
         scope.launch {
             val votes = runCatching {
-                VideoEnhancementScheduler.votes(item.id, EnhancementPriority.Playing)
+                VideoEnhancementScheduler.votes(item.id, EnhancementPriority.Visible)
             }.onFailure { Log.w(TAG, "Return YouTube Dislike for ${item.id}", it) }.getOrNull()
             if (current?.id == item.id && VideoEnhancements.returnYouTubeDislike) {
                 communityDislikes = votes?.dislikes ?: -1L
@@ -540,7 +540,7 @@ class PlayerState(private val scope: CoroutineScope) {
         scope.launch {
             val branding = runCatching {
                 VideoEnhancementScheduler.branding(
-                    item.id, item.thumbnail, item.durationSec, item.title, EnhancementPriority.Playing,
+                    item.id, item.thumbnail, item.durationSec, item.title, EnhancementPriority.Visible,
                 )
             }.onFailure { Log.w(TAG, "DeArrow for ${item.id}", it) }.getOrNull() ?: return@launch
             if (current?.id != item.id || !VideoEnhancements.deArrow) return@launch
@@ -1072,6 +1072,10 @@ class PlayerState(private val scope: CoroutineScope) {
             if (controller?.currentMediaItem?.mediaId != current?.id) return
             Log.i("YunoTime", "first frame +${android.os.SystemClock.elapsedRealtime() - openedAt}ms")
             firstFrameRendered = true
+            current?.id?.let { id ->
+                VideoEnhancementScheduler.promoteVotes(id, EnhancementPriority.Playing)
+                VideoEnhancementScheduler.promoteBranding(id, EnhancementPriority.Playing)
+            }
             videoStale = false
             blankUntilFrame = false
             coverWithPoster = false
