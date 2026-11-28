@@ -114,6 +114,18 @@ object SponsorBlock {
             .sortedBy { it.startMs }
     }
 
+    fun removeLocalSuggestions() {
+        for (videoId in forUi.keys.toList()) {
+            forUi[videoId] = forUi[videoId].orEmpty().filter { it.source != SegmentSource.LocalSuggestion }
+        }
+    }
+
+    fun removeCommunitySegments() {
+        for (videoId in forUi.keys.toList()) {
+            forUi[videoId] = forUi[videoId].orEmpty().filter { it.source == SegmentSource.LocalSuggestion }
+        }
+    }
+
     /** Adds on-device suggestions to the same player timeline without contacting SponsorBlock. */
     fun addLocalSuggestions(videoId: String, candidates: List<LocalSponsorCandidate>) {
         if (videoId.isBlank() || candidates.isEmpty()) return
