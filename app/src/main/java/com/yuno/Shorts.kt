@@ -1530,9 +1530,9 @@ private fun ShortPage(shorts: ShortsState, page: Int, overlayBottom: Dp, barProg
     val branding = shorts.communityBranding[item.id].takeIf { VideoEnhancements.deArrow }
     val displayTitle = branding?.title ?: details?.item?.title.orEmpty()
     val displayThumbnail = when {
-        branding?.useOriginalThumbnail == true -> details?.item?.thumbnail ?: item.thumbnail
+        branding?.useOriginalThumbnail == true -> item.thumbnail
         !branding?.thumbnailUrl.isNullOrBlank() -> branding?.thumbnailUrl
-        else -> details?.item?.thumbnail ?: item.thumbnail
+        else -> item.thumbnail
     }
     val failure = shorts.failed[item.id]
     val aspect = shorts.aspects[item.id] ?: details?.aspect ?: (9f / 16f)
