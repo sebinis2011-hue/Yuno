@@ -7,7 +7,7 @@ import org.junit.Test
 
 class VideoEnhancementSchedulerTest {
     @Test fun rydResultsAreReusedForTwentyFourHours() {
-        val now = 10_000_000L
+        val now = 100_000_000L
         assertTrue(
             VideoEnhancementScheduler.isCacheFresh(
                 savedAt = now - VideoEnhancementScheduler.RYD_CACHE_TTL_MS + 1L,
@@ -37,7 +37,7 @@ class VideoEnhancementSchedulerTest {
     }
 
     @Test fun deArrowResultsAreReusedForTwentyFourHours() {
-        val now = 20_000_000L
+        val now = 120_000_000L
         assertTrue(
             VideoEnhancementScheduler.isCacheFresh(
                 savedAt = now - VideoEnhancementScheduler.DEARROW_CACHE_TTL_MS + 1L,
