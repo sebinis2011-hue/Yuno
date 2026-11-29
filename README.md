@@ -98,7 +98,7 @@ Publishing: bump `versionName` / `versionCode` in `app/build.gradle.kts`, then r
 
 <h1><a id="building"></a>Building</h1>
 
-Android SDK (compileSdk 36) and JDK 17+. Android Studio’s bundled JDK works:
+Android SDK (compileSdk 37) and JDK 17+. Android Studio’s bundled JDK works:
 
 ```sh
 export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
