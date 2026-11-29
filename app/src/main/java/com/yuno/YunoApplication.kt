@@ -33,6 +33,7 @@ class YunoApplication : Application(), ImageLoaderFactory {
         AutoPip.init(this)
         CaptionSettings.init(this)
         MediaFeatureSettings.init(this)
+        WhisperTinyModelManager.init(this)
         YouTubeHistorySync.init(this)
         LyricsStore.init(this)
         CaptionTranslator.refresh()
