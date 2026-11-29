@@ -401,11 +401,74 @@ private fun CaptionsBody(search: SettingsSearch) {
 
 @Composable
 private fun SponsorBlockBody(search: SettingsSearch) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     SearchableSettingsGroup(
         search,
         header = stringResource(R.string.settings_sponsorblock),
         footer = stringResource(R.string.ui_sponsorblock_credit),
     ) {
+        val modelTitle = stringResource(R.string.settings_ai_model_title)
+        val modelLine = when {
+            WhisperTinyModelManager.downloading -> stringResource(
+                R.string.settings_ai_model_progress,
+                (WhisperTinyModelManager.downloadProgress * 100).toInt(),
+            )
+            WhisperTinyModelManager.installed -> stringResource(R.string.settings_ai_model_ready)
+            else -> stringResource(R.string.settings_ai_model_line)
+        }
+        row(modelTitle, modelLine, "whisper tiny", "offline", "104 MB") {
+            SettingsRow(
+                icon = Icons.Rounded.MusicNote,
+                title = modelTitle,
+                subtitle = WhisperTinyModelManager.downloadError ?: modelLine,
+                enabled = !WhisperTinyModelManager.downloading && !WhisperTinyModelManager.installed,
+                onClick = if (WhisperTinyModelManager.installed || WhisperTinyModelManager.downloading) null else ({
+                    scope.launch {
+                        runCatching { WhisperTinyModelManager.download() }
+                            .onFailure {
+                                Toast.makeText(
+                                    context,
+                                    it.message ?: context.getString(R.string.settings_ai_model_error),
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                            }
+                    }
+                }),
+            )
+        }
+        val audioLyricsTitle = stringResource(R.string.settings_audio_lyrics_title)
+        val audioLyricsLine = stringResource(R.string.settings_audio_lyrics_line)
+        row(audioLyricsTitle, audioLyricsLine, "whisper", "local audio", "lyrics") {
+            ToggleRow(
+                Icons.Rounded.MusicNote,
+                audioLyricsTitle,
+                audioLyricsLine,
+                MediaFeatureSettings.localAudioLyricsEnabled,
+                enabled = WhisperTinyModelManager.installed,
+            ) { MediaFeatureSettings.setLocalAudioLyrics(it) }
+        }
+        val audioSponsorTitle = stringResource(R.string.settings_audio_sponsor_title)
+        val audioSponsorLine = stringResource(R.string.settings_audio_sponsor_line)
+        row(audioSponsorTitle, audioSponsorLine, "whisper", "local audio", "sponsor detection") {
+            ToggleRow(
+                Icons.Rounded.AutoAwesome,
+                audioSponsorTitle,
+                audioSponsorLine,
+                MediaFeatureSettings.localAudioSponsorDetectionEnabled,
+                enabled = WhisperTinyModelManager.installed,
+            ) { MediaFeatureSettings.setLocalAudioSponsorDetection(it) }
+        }
+        val videoOcrTitle = stringResource(R.string.settings_video_ocr_title)
+        val videoOcrLine = stringResource(R.string.settings_video_ocr_line)
+        row(videoOcrTitle, videoOcrLine, "ocr", "video frames", "local") {
+            ToggleRow(
+                Icons.Rounded.AutoAwesome,
+                videoOcrTitle,
+                videoOcrLine,
+                MediaFeatureSettings.localVideoSponsorOcrEnabled,
+            ) { MediaFeatureSettings.setLocalVideoSponsorOcr(it) }
+        }
         val title = stringResource(R.string.settings_sponsorblock)
         val line = stringResource(R.string.ui_sponsorblock_line)
         row(title, line) {
