@@ -400,7 +400,7 @@ object LocalAudioAi {
                 provider = "cpu",
                 modelType = "whisper",
             )
-            OfflineRecognizer(OfflineRecognizerConfig(modelConfig = modelConfig)).also { recognizer = it }
+            OfflineRecognizer(config = OfflineRecognizerConfig(modelConfig = modelConfig)).also { recognizer = it }
         }
     }
 
