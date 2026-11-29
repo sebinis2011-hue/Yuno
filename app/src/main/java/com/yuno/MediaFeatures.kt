@@ -109,7 +109,7 @@ object YouTubeHistorySync {
         enabled = prefs?.getBoolean("enabled", false) ?: false
     }
 
-    fun setEnabled(value: Boolean) {
+    fun updateEnabled(value: Boolean) {
         enabled = value
         prefs?.edit()?.putBoolean("enabled", value)?.apply()
     }
