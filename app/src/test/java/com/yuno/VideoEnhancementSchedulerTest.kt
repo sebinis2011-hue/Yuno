@@ -24,9 +24,9 @@ class VideoEnhancementSchedulerTest {
         )
     }
 
-    @Test fun rydRequestSpacingStaysBelowTheDocumentedPerMinuteLimit() {
-        assertTrue(VideoEnhancementScheduler.requestSpacingMs(isRyd = true) >= 600L)
-        assertTrue(VideoEnhancementScheduler.requestSpacingMs(isRyd = false) < 600L)
+    @Test fun rydRequestsAreSpacedByAtLeast750Milliseconds() {
+        assertEquals(750L, VideoEnhancementScheduler.requestSpacingMs(isRyd = true))
+        assertEquals(350L, VideoEnhancementScheduler.requestSpacingMs(isRyd = false))
     }
 
     @Test fun rydDailyBudgetLeavesHeadroomBelowProviderLimit() {
@@ -66,9 +66,20 @@ class VideoEnhancementSchedulerTest {
         )
     }
 
-    @Test fun emptyVoteResultsAreCachedLongerThanAQuickSwipeSession() {
-        assertTrue(VideoEnhancementScheduler.RYD_EMPTY_CACHE_TTL_MS >= 6 * 60 * 60 * 1000L)
-        assertTrue(VideoEnhancementScheduler.DEARROW_EMPTY_CACHE_TTL_MS >= 12 * 60 * 60 * 1000L)
+    @Test fun emptyRydResultsAreCachedForFiveMinutes() {
+        val ttl = VideoEnhancementScheduler.RYD_EMPTY_CACHE_TTL_MS
+        assertEquals(5 * 60 * 1000L, ttl)
+        val now = 200_000_000L
+        assertTrue(VideoEnhancementScheduler.isCacheFresh(now - ttl + 1L, now, ttl))
+        assertFalse(VideoEnhancementScheduler.isCacheFresh(now - ttl, now, ttl))
+    }
+
+    @Test fun emptyDeArrowResultsKeepTheirSeparateTwelveHourCooldown() {
+        assertEquals(12 * 60 * 60 * 1000L, VideoEnhancementScheduler.DEARROW_EMPTY_CACHE_TTL_MS)
+    }
+
+    @Test fun failedEnhancementRequestsUseTheFortyFiveSecondCooldown() {
+        assertEquals(45 * 1000L, VideoEnhancementScheduler.ENHANCEMENT_FAILURE_RETRY_MS)
     }
 
     @Test fun pendingQueueAcceptsRequestsBelowItsLimit() {
