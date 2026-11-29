@@ -263,7 +263,7 @@ private fun PlaybackBody(player: PlayerState, search: SettingsSearch) {
         val historySyncLine = stringResource(R.string.settings_youtube_history_sync_line)
         row(historySyncTitle, historySyncLine, "youtube", "watch history", "privacy") {
             ToggleRow(Icons.Rounded.History, historySyncTitle, historySyncLine, YouTubeHistorySync.enabled) {
-                YouTubeHistorySync.setEnabled(it)
+                YouTubeHistorySync.updateEnabled(it)
             }
         }
         val importHistoryTitle = stringResource(R.string.settings_history_import_title)
