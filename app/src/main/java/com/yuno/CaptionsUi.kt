@@ -654,6 +654,10 @@ fun CaptionPreview() {
 fun LyricsPanel(state: PlayerState, partialTop: Dp, onClose: () -> Unit) {
     val context = LocalContext.current
     val lyrics = state.lyrics
+    val lyricsRevision = LyricsStore.revision
+    LaunchedEffect(lyrics.videoId, lyricsRevision) {
+        if (lyrics.videoId != null && lyricsRevision > 0) lyrics.refreshFromStore()
+    }
     var sourceLanguage by rememberSaveable(lyrics.videoId) { mutableStateOf(lyrics.sourceLanguageTag) }
     var targetLanguage by rememberSaveable(lyrics.videoId) { mutableStateOf(CaptionSettings.appLanguage) }
 
