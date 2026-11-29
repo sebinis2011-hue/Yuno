@@ -4,6 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 class MediaFeaturesTest {
     @Test
@@ -89,4 +91,46 @@ class MediaFeaturesTest {
         assertEquals("A lyric line", draft.single().text)
         assertFalse(draft.single().sound)
     }
+    @Test
+    fun pcm16StereoIsDownmixedToMonoWithoutChangingSamples() {
+        val buffer = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+        buffer.putShort(16_384.toShort())
+        buffer.putShort(16_384.toShort())
+        buffer.putShort((-16_384).toShort())
+        buffer.putShort(16_384.toShort())
+        buffer.flip()
+
+        val mono = PcmAudioDecoder.toMono(buffer, 2, androidx.media3.common.C.ENCODING_PCM_16BIT)
+
+        assertEquals(2, mono.size)
+        assertEquals(0.5f, mono[0], 0.0001f)
+        assertEquals(0f, mono[1], 0.0001f)
+    }
+
+    @Test
+    fun floatStereoIsDownmixedAndClamped() {
+        val buffer = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+        buffer.putFloat(1.5f)
+        buffer.putFloat(-0.5f)
+        buffer.flip()
+
+        val mono = PcmAudioDecoder.toMono(buffer, 2, androidx.media3.common.C.ENCODING_PCM_FLOAT)
+
+        assertEquals(1, mono.size)
+        assertEquals(0.25f, mono.single(), 0.0001f)
+    }
+
+    @Test
+    fun lrcFormatterRoundTripsTimedCues() {
+        val expected = listOf(
+            CaptionCue(1_230L, 2_500L, "First lyric"),
+            CaptionCue(12_345L, 14_000L, "Second lyric"),
+        )
+
+        val actual = LrcParser.parse(LrcFormatter.format(expected))
+
+        assertEquals(expected.map { it.startMs }, actual.map { it.startMs })
+        assertEquals(expected.map { it.text }, actual.map { it.text })
+    }
+
 }
