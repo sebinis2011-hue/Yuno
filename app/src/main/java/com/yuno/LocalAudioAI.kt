@@ -1,0 +1,494 @@
+package com.yuno
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.TextureView
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.media3.common.C
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.audio.TeeAudioProcessor
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.k2fsa.sherpa.onnx.OfflineModelConfig
+import com.k2fsa.sherpa.onnx.OfflineRecognizer
+import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
+import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig
+import okhttp3.Request
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.security.MessageDigest
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+import kotlin.math.min
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/**
+ * Multilingual Whisper Tiny INT8, pinned to an upstream model revision.
+ * The ~104 MB model is downloaded only after the user taps Download.
+ */
+object WhisperTinyModelManager {
+    private const val REVISION = "65176e2deb88badc814a94058666cadccc29b61c"
+    private const val MODEL_REPO = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny/resolve/$REVISION/"
+    private data class Asset(val name: String, val bytes: Long, val sha256: String)
+
+    private val assets = listOf(
+        Asset("tiny-encoder.int8.onnx", 12_937_772L, "d24fb083ae3b1041fc24e97971d60e280c9342201fbb67b0ab428a8b4a51a434"),
+        Asset("tiny-decoder.int8.onnx", 89_855_401L, "d2fece8dd42771f1df975c6c0445770d0c292bf7547c2cae04a6c0cc57540925"),
+        Asset("tiny-tokens.txt", 816_730L, "b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126"),
+    )
+    private const val TOTAL_BYTES = 103_609_903L
+    private var directory: File? = null
+
+    var installed by mutableStateOf(false)
+        private set
+    var downloading by mutableStateOf(false)
+        private set
+    var downloadProgress by mutableFloatStateOf(0f)
+        private set
+    var downloadError by mutableStateOf<String?>(null)
+        private set
+
+    fun init(context: Context) {
+        directory = File(context.filesDir, "models/sherpa-whisper-tiny-multilingual").also { dir ->
+            dir.mkdirs()
+            installed = assets.all { asset ->
+                File(dir, asset.name).let { it.isFile && it.length() == asset.bytes }
+            }
+        }
+    }
+
+    fun modelFile(name: String): File? = directory?.let { File(it, name) }
+
+    suspend fun download() = withContext(Dispatchers.IO) {
+        val dir = directory ?: error("Whisper model manager is not initialized")
+        if (downloading) return@withContext
+        downloading = true
+        downloadError = null
+        downloadProgress = 0f
+        try {
+            var completed = 0L
+            for (asset in assets) {
+                val target = File(dir, asset.name)
+                if (target.isFile && target.length() == asset.bytes && sha256(target) == asset.sha256) {
+                    completed += asset.bytes
+                    downloadProgress = completed.toFloat() / TOTAL_BYTES
+                    continue
+                }
+                target.delete()
+                val partial = File(dir, asset.name + ".part")
+                partial.delete()
+                val request = Request.Builder()
+                    .url(MODEL_REPO + asset.name + "?download=true")
+                    .header("User-Agent", Net.USER_AGENT)
+                    .build()
+                Net.client.newBuilder().readTimeout(180, TimeUnit.SECONDS).build()
+                    .newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) error("Model download failed (" + response.code + ")")
+                        val body = response.body ?: error("Model download returned an empty response")
+                        val digest = MessageDigest.getInstance("SHA-256")
+                        var written = 0L
+                        body.byteStream().use { input ->
+                            FileOutputStream(partial).buffered().use { output ->
+                                val block = ByteArray(64 * 1024)
+                                while (true) {
+                                    val count = input.read(block)
+                                    if (count < 0) break
+                                    output.write(block, 0, count)
+                                    digest.update(block, 0, count)
+                                    written += count
+                                    downloadProgress = (completed + written).toFloat() / TOTAL_BYTES
+                                }
+                            }
+                        }
+                        if (written != asset.bytes) error("Unexpected file size for " + asset.name)
+                        val actualHash = digest.digest().joinToString("") { "%02x".format(it) }
+                        if (actualHash != asset.sha256) error("SHA-256 verification failed for " + asset.name)
+                    }
+                if (!partial.renameTo(target)) error("Could not install " + asset.name)
+                completed += asset.bytes
+            }
+            installed = true
+            downloadProgress = 1f
+        } catch (failure: Exception) {
+            downloadError = failure.message ?: "Whisper model download failed"
+            throw failure
+        } finally {
+            downloading = false
+        }
+    }
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val bytes = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(bytes)
+                if (read < 0) break
+                digest.update(bytes, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+}
+
+/** Playback position sampled on the player looper and extrapolated on the audio sink thread. */
+private data class AudioPlaybackSnapshot(
+    val videoId: String?,
+    val positionMs: Long,
+    val sampledAtNs: Long,
+    val speed: Float,
+    val playing: Boolean,
+) {
+    fun estimatedPositionMs(nowNs: Long = System.nanoTime()): Long =
+        positionMs + (((nowNs - sampledAtNs).coerceAtLeast(0L) / 1_000_000.0) * speed).toLong()
+}
+
+private object AudioPlaybackClock {
+    @Volatile var snapshot = AudioPlaybackSnapshot(null, 0L, 0L, 1f, false)
+
+    fun update(player: Player) {
+        snapshot = AudioPlaybackSnapshot(
+            videoId = player.currentMediaItem?.mediaId?.takeIf { it.isNotBlank() },
+            positionMs = player.currentPosition.coerceAtLeast(0L),
+            sampledAtNs = System.nanoTime(),
+            speed = player.playbackParameters.speed.coerceIn(0.25f, 4f),
+            playing = player.isPlaying,
+        )
+    }
+}
+
+/** Keeps ExoPlayer access on its application looper; the tee reads only the volatile snapshot. */
+class AudioAnalysisClockUpdater(private val player: Player) : Player.Listener {
+    private val handler = Handler(Looper.getMainLooper())
+    private val tick = object : Runnable {
+        override fun run() {
+            publish()
+            if (player.isPlaying) handler.postDelayed(this, 200L)
+        }
+    }
+
+    init { publish() }
+
+    override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) = publish()
+    override fun onIsPlayingChanged(isPlaying: Boolean) = publish()
+    override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) = publish()
+    override fun onPositionDiscontinuity(
+        oldPosition: Player.PositionInfo,
+        newPosition: Player.PositionInfo,
+        reason: Int,
+    ) = publish()
+
+    private fun publish() {
+        handler.removeCallbacks(tick)
+        AudioPlaybackClock.update(player)
+        if (player.isPlaying) handler.postDelayed(tick, 200L)
+    }
+
+    fun release() {
+        handler.removeCallbacks(tick)
+        AudioPlaybackClock.snapshot = AudioPlaybackSnapshot(null, 0L, 0L, 1f, false)
+    }
+}
+
+/** Converts read-only PCM16 or float buffers into mono float samples for Whisper. */
+internal object PcmAudioDecoder {
+    fun toMono(buffer: ByteBuffer, channels: Int, encoding: Int): FloatArray {
+        if (channels <= 0) return FloatArray(0)
+        val input = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+        val bytesPerSample = when (encoding) {
+            C.ENCODING_PCM_16BIT -> 2
+            C.ENCODING_PCM_FLOAT -> 4
+            else -> return FloatArray(0)
+        }
+        val frameBytes = channels * bytesPerSample
+        val frames = input.remaining() / frameBytes
+        if (frames <= 0) return FloatArray(0)
+        return FloatArray(frames) {
+            var sum = 0f
+            repeat(channels) {
+                sum += when (encoding) {
+                    C.ENCODING_PCM_16BIT -> input.short / 32768f
+                    C.ENCODING_PCM_FLOAT -> input.float.coerceIn(-1f, 1f)
+                    else -> 0f
+                }
+            }
+            (sum / channels).coerceIn(-1f, 1f)
+        }
+    }
+}
+
+/**
+ * Copies only decoded PCM into bounded 15-second windows. It never modifies or stores
+ * the player's original ByteBuffer; analysis runs off the playback thread.
+ */
+class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
+    private val lock = Any()
+    private var sampleRateHz = 0
+    private var channelCount = 0
+    private var encoding = C.ENCODING_INVALID
+    private var videoId: String? = null
+    private var chunkStartMs = 0L
+    private var chunkSpeed = 1f
+    private var sampleCount = 0
+    private var samples = FloatArray(0)
+
+    override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) {
+        synchronized(lock) {
+            this.sampleRateHz = sampleRateHz
+            this.channelCount = channelCount
+            this.encoding = encoding
+            clearChunk()
+        }
+    }
+
+    override fun handleBuffer(buffer: ByteBuffer) {
+        if (!MediaFeatureSettings.audioAnalysisCaptureEnabled) {
+            synchronized(lock) { clearChunk() }
+            return
+        }
+        val clock = AudioPlaybackClock.snapshot
+        val id = clock.videoId ?: return
+        if (!clock.playing || sampleRateHz <= 0 || channelCount <= 0) return
+        val mono = PcmAudioDecoder.toMono(buffer, channelCount, encoding)
+        if (mono.isEmpty()) return
+
+        synchronized(lock) {
+            val position = clock.estimatedPositionMs()
+            val expected = if (sampleCount == 0) position else
+                chunkStartMs + (sampleCount * 1000.0 / sampleRateHz * chunkSpeed).toLong()
+            val changedVideo = videoId != null && videoId != id
+            val seeked = sampleCount > 0 && abs(position - expected) > 2_500L
+            val speedChanged = sampleCount > 0 && abs(chunkSpeed - clock.speed) > 0.08f
+            if (changedVideo || seeked || speedChanged) {
+                submitChunk()
+                clearChunk()
+            }
+            if (sampleCount == 0) {
+                videoId = id
+                chunkStartMs = position
+                chunkSpeed = clock.speed
+                samples = FloatArray(sampleRateHz * CHUNK_SECONDS)
+            }
+            var offset = 0
+            while (offset < mono.size) {
+                val copy = min(mono.size - offset, samples.size - sampleCount)
+                mono.copyInto(samples, sampleCount, offset, offset + copy)
+                sampleCount += copy
+                offset += copy
+                if (sampleCount == samples.size) {
+                    submitChunk()
+                    clearChunk()
+                }
+            }
+        }
+    }
+
+    private fun submitChunk() {
+        val id = videoId ?: return
+        if (sampleCount < sampleRateHz * MIN_CHUNK_SECONDS) return
+        LocalAudioAi.submit(
+            videoId = id,
+            startMs = chunkStartMs,
+            durationMs = (sampleCount * 1000.0 / sampleRateHz * chunkSpeed).toLong(),
+            samples = samples.copyOf(sampleCount),
+            sampleRate = sampleRateHz,
+        )
+    }
+
+    private fun clearChunk() {
+        videoId = null
+        chunkStartMs = 0L
+        chunkSpeed = 1f
+        sampleCount = 0
+        samples = FloatArray(0)
+    }
+
+    private companion object {
+        const val CHUNK_SECONDS = 15
+        const val MIN_CHUNK_SECONDS = 4
+    }
+}
+
+/** Offline Whisper output feeds local lyrics and an independent local sponsor heuristic. */
+object LocalAudioAi {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mutex = Mutex()
+    @Volatile private var recognizer: OfflineRecognizer? = null
+
+    fun submit(videoId: String, startMs: Long, durationMs: Long, samples: FloatArray, sampleRate: Int) {
+        if (!WhisperTinyModelManager.installed || !MediaFeatureSettings.audioAnalysisCaptureEnabled) return
+        scope.launch {
+            val cues = runCatching { transcribe(samples, sampleRate, startMs, durationMs) }
+                .onFailure { android.util.Log.w("YunoAudioAI", "Whisper transcription failed", it) }
+                .getOrNull().orEmpty()
+            if (cues.isEmpty()) return@launch
+            if (MediaFeatureSettings.localAudioLyricsEnabled) {
+                runCatching { LyricsStore.appendTranscription(videoId, cues, "en") }
+                    .onFailure { android.util.Log.w("YunoAudioAI", "Could not save timed lyrics", it) }
+            }
+            if (MediaFeatureSettings.localAudioSponsorDetectionEnabled) {
+                SponsorBlock.addLocalSuggestions(videoId, LocalSponsorDetector.detect(cues))
+            }
+        }
+    }
+
+    private suspend fun transcribe(
+        samples: FloatArray,
+        sampleRate: Int,
+        startMs: Long,
+        durationMs: Long,
+    ): List<CaptionCue> = mutex.withLock {
+        val engine = getRecognizer()
+        withContext(Dispatchers.Default) {
+            val stream = engine.createStream()
+            try {
+                stream.acceptWaveform(samples, sampleRate)
+                engine.decode(stream)
+                cuesFromResult(engine.getResult(stream), startMs, durationMs)
+            } finally {
+                stream.release()
+            }
+        }
+    }
+
+    private suspend fun getRecognizer(): OfflineRecognizer = withContext(Dispatchers.IO) {
+        recognizer?.let { return@withContext it }
+        synchronized(this@LocalAudioAi) {
+            recognizer?.let { return@synchronized it }
+            val dir = WhisperTinyModelManager.modelFile("tiny-encoder.int8.onnx")?.parentFile
+                ?: error("Whisper model directory is missing")
+            require(WhisperTinyModelManager.installed) { "Download the Whisper model first" }
+            val modelConfig = OfflineModelConfig(
+                whisper = OfflineWhisperModelConfig(
+                    encoder = File(dir, "tiny-encoder.int8.onnx").absolutePath,
+                    decoder = File(dir, "tiny-decoder.int8.onnx").absolutePath,
+                    language = "auto",
+                    task = "transcribe",
+                    enableTokenTimestamps = true,
+                    enableSegmentTimestamps = true,
+                ),
+                tokens = File(dir, "tiny-tokens.txt").absolutePath,
+                numThreads = minOf(3, Runtime.getRuntime().availableProcessors().coerceAtLeast(1)),
+                debug = false,
+                provider = "cpu",
+                modelType = "whisper",
+            )
+            OfflineRecognizer(OfflineRecognizerConfig(modelConfig = modelConfig)).also { recognizer = it }
+        }
+    }
+
+    private fun cuesFromResult(
+        result: com.k2fsa.sherpa.onnx.OfflineRecognizerResult,
+        chunkStartMs: Long,
+        chunkDurationMs: Long,
+    ): List<CaptionCue> {
+        val tokens = result.tokens
+        val timestamps = result.timestamps
+        if (tokens.isEmpty() || timestamps.size != tokens.size) {
+            return fallbackCues(result.text, chunkStartMs, chunkDurationMs)
+        }
+        val cues = ArrayList<CaptionCue>()
+        val text = StringBuilder()
+        var cueStart = -1f
+        var cueEnd = -1f
+
+        fun flush() {
+            val line = text.toString().trim()
+            if (line.isNotBlank() && cueStart >= 0f) {
+                val start = chunkStartMs + (cueStart * 1000f).toLong().coerceAtLeast(0L)
+                val end = (chunkStartMs + (cueEnd * 1000f).toLong()).coerceAtMost(chunkStartMs + chunkDurationMs)
+                cues += CaptionCue(start, maxOf(start + 250L, end), line)
+            }
+            text.clear()
+            cueStart = -1f
+            cueEnd = -1f
+        }
+
+        for (index in tokens.indices) {
+            val token = tokens[index]
+            if (token.isBlank() || token.startsWith("<|")) continue
+            val at = timestamps[index].takeIf { it.isFinite() } ?: continue
+            if (cueStart < 0f) cueStart = at
+            if (text.isNotEmpty() && (at - cueStart >= 3.5f || text.length > 68)) flush()
+            if (cueStart < 0f) cueStart = at
+            text.append(token)
+            val tokenDuration = result.durations.getOrNull(index)?.takeIf { it.isFinite() && it > 0f } ?: 0.25f
+            cueEnd = at + tokenDuration
+            if (token.trimEnd().endsWithAny(".", "!", "?", "。", "！", "？") || at - cueStart >= 3.0f) flush()
+        }
+        flush()
+        return cues.ifEmpty { fallbackCues(result.text, chunkStartMs, chunkDurationMs) }
+    }
+
+    private fun fallbackCues(text: String, startMs: Long, durationMs: Long): List<CaptionCue> {
+        val lines = text.trim().split(Regex("(?<=[.!?。！？])\\s+|\\n+"))
+            .map { it.trim() }.filter { it.isNotEmpty() }
+        if (lines.isEmpty()) return emptyList()
+        val each = (durationMs / lines.size).coerceAtLeast(500L)
+        return lines.mapIndexed { index, line ->
+            val start = startMs + index * each
+            CaptionCue(start, minOf(start + each, startMs + durationMs).coerceAtLeast(start + 250L), line)
+        }
+    }
+
+    private fun String.endsWithAny(vararg endings: String): Boolean = endings.any { endsWith(it) }
+}
+
+/** Sparse OCR of the already-rendered video; bitmaps are never retained or uploaded. */
+object LocalVideoSponsorOcr {
+    private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+    @Volatile private var inFlight = false
+    @Volatile private var lastSampleMs = 0L
+
+    fun onFrame(view: TextureView, player: Player) {
+        if (!MediaFeatureSettings.localVideoSponsorOcrEnabled || !player.isPlaying) return
+        val videoId = player.currentMediaItem?.mediaId?.takeIf { it.isNotBlank() } ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (inFlight || now - lastSampleMs < MIN_SAMPLE_GAP_MS) return
+        if (!view.isAvailable || view.width < 2 || view.height < 2) return
+
+        val scale = min(1f, MAX_EDGE.toFloat() / maxOf(view.width, view.height))
+        val width = (view.width * scale).toInt().coerceAtLeast(1)
+        val height = (view.height * scale).toInt().coerceAtLeast(1)
+        val bitmap = runCatching { view.getBitmap(width, height) }.getOrNull() ?: return
+        val positionMs = player.currentPosition.coerceAtLeast(0L)
+        inFlight = true
+        lastSampleMs = now
+        recognizer.process(InputImage.fromBitmap(bitmap, 0))
+            .addOnSuccessListener { vision ->
+                val recognised = vision.textBlocks
+                    .flatMap { block -> block.lines }
+                    .joinToString(" ") { it.text }
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+                if (recognised.isNotBlank() && player.currentMediaItem?.mediaId == videoId) {
+                    val cue = CaptionCue(positionMs, positionMs + OCR_WINDOW_MS, recognised)
+                    SponsorBlock.addLocalSuggestions(videoId, LocalSponsorDetector.detect(listOf(cue)))
+                }
+            }
+            .addOnFailureListener { android.util.Log.w("YunoVideoAI", "Frame OCR failed", it) }
+            .addOnCompleteListener {
+                bitmap.recycle()
+                inFlight = false
+            }
+    }
+
+    private const val MAX_EDGE = 640
+    private const val MIN_SAMPLE_GAP_MS = 7_000L
+    private const val OCR_WINDOW_MS = 8_000L
+}
