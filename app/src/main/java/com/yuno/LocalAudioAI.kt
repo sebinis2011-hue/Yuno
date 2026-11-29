@@ -9,7 +9,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import com.google.mlkit.vision.common.InputImage
@@ -236,6 +238,7 @@ internal object PcmAudioDecoder {
  * Copies only decoded PCM into bounded 15-second windows. It never modifies or stores
  * the player's original ByteBuffer; analysis runs off the playback thread.
  */
+@OptIn(UnstableApi::class)
 class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
     private val lock = Any()
     private var sampleRateHz = 0
