@@ -29,14 +29,13 @@ import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.min
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -336,7 +335,7 @@ private data class TimedAudioTranscription(
 /** Offline Whisper output feeds local lyrics and an independent local sponsor heuristic. */
 object LocalAudioAi {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val mutex = Mutex()
+    private val inferenceRunning = AtomicBoolean(false)
     @Volatile private var recognizer: OfflineRecognizer? = null
 
     fun submit(
@@ -348,21 +347,32 @@ object LocalAudioAi {
         sampleRate: Int,
     ) {
         if (!WhisperTinyModelManager.installed || !MediaFeatureSettings.audioAnalysisCaptureEnabled) return
+        // Never queue multiple model runs: on a slower phone, dropping a chunk is safer
+        // than retaining seconds of decoded audio and building an unbounded backlog.
+        if (!inferenceRunning.compareAndSet(false, true)) {
+            android.util.Log.d("YunoAudioAI", "Whisper busy; dropping one audio chunk")
+            return
+        }
         scope.launch {
-            val transcription = runCatching { transcribe(samples, sampleRate, startMs, durationMs, playbackSpeed) }
-                .onFailure { android.util.Log.w("YunoAudioAI", "Whisper transcription failed", it) }
-                .getOrNull() ?: return@launch
-            if (transcription.cues.isEmpty()) return@launch
-            if (MediaFeatureSettings.localAudioLyricsEnabled) {
-                runCatching {
-                    LyricsStore.appendTranscription(videoId, transcription.cues, transcription.languageTag)
-                }.onFailure { android.util.Log.w("YunoAudioAI", "Could not save timed lyrics", it) }
-            }
-            if (MediaFeatureSettings.localAudioSponsorDetectionEnabled) {
-                SponsorBlock.addLocalSuggestions(
-                    videoId,
-                    LocalSponsorDetector.detect(transcription.cues),
-                )
+            try {
+                val transcription = runCatching {
+                    transcribe(samples, sampleRate, startMs, durationMs, playbackSpeed)
+                }.onFailure { android.util.Log.w("YunoAudioAI", "Whisper transcription failed", it) }
+                    .getOrNull() ?: return@launch
+                if (transcription.cues.isEmpty()) return@launch
+                if (MediaFeatureSettings.localAudioLyricsEnabled) {
+                    runCatching {
+                        LyricsStore.appendTranscription(videoId, transcription.cues, transcription.languageTag)
+                    }.onFailure { android.util.Log.w("YunoAudioAI", "Could not save timed lyrics", it) }
+                }
+                if (MediaFeatureSettings.localAudioSponsorDetectionEnabled) {
+                    SponsorBlock.addLocalSuggestions(
+                        videoId,
+                        LocalSponsorDetector.detect(transcription.cues),
+                    )
+                }
+            } finally {
+                inferenceRunning.set(false)
             }
         }
     }
@@ -373,17 +383,15 @@ object LocalAudioAi {
         startMs: Long,
         durationMs: Long,
         playbackSpeed: Float,
-    ): TimedAudioTranscription = mutex.withLock {
+    ): TimedAudioTranscription = withContext(Dispatchers.Default) {
         val engine = getRecognizer()
-        withContext(Dispatchers.Default) {
-            val stream = engine.createStream()
-            try {
-                stream.acceptWaveform(samples, sampleRate)
-                engine.decode(stream)
-                cuesFromResult(engine.getResult(stream), startMs, durationMs, playbackSpeed)
-            } finally {
-                stream.release()
-            }
+        val stream = engine.createStream()
+        try {
+            stream.acceptWaveform(samples, sampleRate)
+            engine.decode(stream)
+            cuesFromResult(engine.getResult(stream), startMs, durationMs, playbackSpeed)
+        } finally {
+            stream.release()
         }
     }
 
