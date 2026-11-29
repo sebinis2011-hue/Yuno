@@ -28,6 +28,14 @@ object MediaFeatureSettings {
         private set
     var externalLyricsProvidersEnabled by mutableStateOf(false)
         private set
+    var localAudioLyricsEnabled by mutableStateOf(false)
+        private set
+    var localAudioSponsorDetectionEnabled by mutableStateOf(false)
+        private set
+    var localVideoSponsorOcrEnabled by mutableStateOf(false)
+        private set
+    @Volatile var audioAnalysisCaptureEnabled: Boolean = false
+        private set
 
     fun init(context: Context) {
         prefs = context.getSharedPreferences("media_features", Context.MODE_PRIVATE)
@@ -36,6 +44,10 @@ object MediaFeatureSettings {
         externalSponsorAnalysisEnabled = prefs?.getBoolean("external_sponsor_analysis", false) ?: false
         localLyricsExtractionEnabled = prefs?.getBoolean("local_lyrics_extraction", false) ?: false
         externalLyricsProvidersEnabled = prefs?.getBoolean("external_lyrics_providers", false) ?: false
+        localAudioLyricsEnabled = prefs?.getBoolean("local_audio_lyrics", false) ?: false
+        localAudioSponsorDetectionEnabled = prefs?.getBoolean("local_audio_sponsor_detection", false) ?: false
+        localVideoSponsorOcrEnabled = prefs?.getBoolean("local_video_sponsor_ocr", false) ?: false
+        updateAudioCaptureEnabled()
     }
 
     fun setLocalSponsorDetection(value: Boolean) {
@@ -61,6 +73,27 @@ object MediaFeatureSettings {
     fun setExternalLyricsProviders(value: Boolean) {
         externalLyricsProvidersEnabled = value
         prefs?.edit()?.putBoolean("external_lyrics_providers", value)?.apply()
+    }
+
+    fun setLocalAudioLyrics(value: Boolean) {
+        localAudioLyricsEnabled = value
+        prefs?.edit()?.putBoolean("local_audio_lyrics", value)?.apply()
+        updateAudioCaptureEnabled()
+    }
+
+    fun setLocalAudioSponsorDetection(value: Boolean) {
+        localAudioSponsorDetectionEnabled = value
+        prefs?.edit()?.putBoolean("local_audio_sponsor_detection", value)?.apply()
+        updateAudioCaptureEnabled()
+    }
+
+    fun setLocalVideoSponsorOcr(value: Boolean) {
+        localVideoSponsorOcrEnabled = value
+        prefs?.edit()?.putBoolean("local_video_sponsor_ocr", value)?.apply()
+    }
+
+    private fun updateAudioCaptureEnabled() {
+        audioAnalysisCaptureEnabled = localAudioLyricsEnabled || localAudioSponsorDetectionEnabled
     }
 }
 
