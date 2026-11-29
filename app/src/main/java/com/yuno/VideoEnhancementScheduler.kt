@@ -31,7 +31,7 @@ internal object VideoEnhancementScheduler {
     internal const val RYD_CACHE_TTL_MS = 24 * 60 * 60 * 1000L
     internal const val DEARROW_CACHE_TTL_MS = 24 * 60 * 60 * 1000L
     // A 404/no-vote answer should not be requested again every five minutes while scrolling.
-    internal const val RYD_EMPTY_CACHE_TTL_MS = 6 * 60 * 60 * 1000L
+    internal const val RYD_EMPTY_CACHE_TTL_MS = 5 * 60 * 1000L
     internal const val DEARROW_EMPTY_CACHE_TTL_MS = 12 * 60 * 60 * 1000L
     internal const val ENHANCEMENT_FAILURE_RETRY_MS = 45 * 1000L
     private const val MIN_REQUEST_SPACING_MS = 350L
