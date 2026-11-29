@@ -139,10 +139,26 @@ object SponsorBlock {
                 source = SegmentSource.LocalSuggestion,
             )
         }
-        forUi[videoId] = (existing + additions)
+        val ordered = (existing + additions)
             .distinctBy { Triple(it.source, it.startMs, it.endMs) }
             .sortedBy { it.startMs }
+        val merged = ArrayList<Segment>()
+        for (segment in ordered) {
+            val previous = merged.lastOrNull()
+            if (previous != null &&
+                previous.source == SegmentSource.LocalSuggestion &&
+                segment.source == SegmentSource.LocalSuggestion &&
+                segment.startMs <= previous.endMs + LOCAL_MERGE_GAP_MS
+            ) {
+                merged[merged.lastIndex] = previous.copy(endMs = maxOf(previous.endMs, segment.endMs))
+            } else {
+                merged += segment
+            }
+        }
+        forUi[videoId] = merged
     }
+
+    private const val LOCAL_MERGE_GAP_MS = 2_500L
 
     /** Blocking; call off the main thread. Never throws — no segments is a valid answer. */
     fun fetch(videoId: String): List<Segment> {
