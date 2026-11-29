@@ -324,6 +324,11 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
     }
 }
 
+private data class TimedAudioTranscription(
+    val languageTag: String,
+    val cues: List<CaptionCue>,
+)
+
 /** Offline Whisper output feeds local lyrics and an independent local sponsor heuristic. */
 object LocalAudioAi {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -333,16 +338,20 @@ object LocalAudioAi {
     fun submit(videoId: String, startMs: Long, durationMs: Long, samples: FloatArray, sampleRate: Int) {
         if (!WhisperTinyModelManager.installed || !MediaFeatureSettings.audioAnalysisCaptureEnabled) return
         scope.launch {
-            val cues = runCatching { transcribe(samples, sampleRate, startMs, durationMs) }
+            val transcription = runCatching { transcribe(samples, sampleRate, startMs, durationMs) }
                 .onFailure { android.util.Log.w("YunoAudioAI", "Whisper transcription failed", it) }
-                .getOrNull().orEmpty()
-            if (cues.isEmpty()) return@launch
+                .getOrNull() ?: return@launch
+            if (transcription.cues.isEmpty()) return@launch
             if (MediaFeatureSettings.localAudioLyricsEnabled) {
-                runCatching { LyricsStore.appendTranscription(videoId, cues, "en") }
-                    .onFailure { android.util.Log.w("YunoAudioAI", "Could not save timed lyrics", it) }
+                runCatching {
+                    LyricsStore.appendTranscription(videoId, transcription.cues, transcription.languageTag)
+                }.onFailure { android.util.Log.w("YunoAudioAI", "Could not save timed lyrics", it) }
             }
             if (MediaFeatureSettings.localAudioSponsorDetectionEnabled) {
-                SponsorBlock.addLocalSuggestions(videoId, LocalSponsorDetector.detect(cues))
+                SponsorBlock.addLocalSuggestions(
+                    videoId,
+                    LocalSponsorDetector.detect(transcription.cues),
+                )
             }
         }
     }
@@ -352,7 +361,7 @@ object LocalAudioAi {
         sampleRate: Int,
         startMs: Long,
         durationMs: Long,
-    ): List<CaptionCue> = mutex.withLock {
+    ): TimedAudioTranscription = mutex.withLock {
         val engine = getRecognizer()
         withContext(Dispatchers.Default) {
             val stream = engine.createStream()
@@ -396,11 +405,17 @@ object LocalAudioAi {
         result: com.k2fsa.sherpa.onnx.OfflineRecognizerResult,
         chunkStartMs: Long,
         chunkDurationMs: Long,
-    ): List<CaptionCue> {
+    ): TimedAudioTranscription {
+        val language = result.lang
+            .lowercase(Locale.ROOT)
+            .takeIf { it.matches(Regex("[a-z]{2,3}")) } ?: "en"
         val tokens = result.tokens
         val timestamps = result.timestamps
         if (tokens.isEmpty() || timestamps.size != tokens.size) {
-            return fallbackCues(result.text, chunkStartMs, chunkDurationMs)
+            return TimedAudioTranscription(
+                language,
+                fallbackCues(result.text, chunkStartMs, chunkDurationMs),
+            )
         }
         val cues = ArrayList<CaptionCue>()
         val text = StringBuilder()
@@ -432,7 +447,10 @@ object LocalAudioAi {
             if (token.trimEnd().endsWithAny(".", "!", "?", "。", "！", "？") || at - cueStart >= 3.0f) flush()
         }
         flush()
-        return cues.ifEmpty { fallbackCues(result.text, chunkStartMs, chunkDurationMs) }
+        return TimedAudioTranscription(
+            language,
+            cues.ifEmpty { fallbackCues(result.text, chunkStartMs, chunkDurationMs) },
+        )
     }
 
     private fun fallbackCues(text: String, startMs: Long, durationMs: Long): List<CaptionCue> {
