@@ -112,6 +112,17 @@ class VideoEnhancementSchedulerTest {
         )
     }
 
+    @Test fun fullQueueRejectsWhenThereIsNoEvictableQueuedTask() {
+        assertFalse(
+            VideoEnhancementScheduler.shouldAcceptPendingRequest(
+                pendingCount = 64,
+                maxPending = 64,
+                incomingPriority = 2,
+                lowestQueuedPriority = null,
+            ),
+        )
+    }
+
     @Test fun cacheIsNotTrustedWhenDeviceClockMovesBackwards() {
         assertFalse(
             VideoEnhancementScheduler.isCacheFresh(

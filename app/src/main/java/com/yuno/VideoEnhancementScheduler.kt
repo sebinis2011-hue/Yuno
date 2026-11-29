@@ -183,24 +183,26 @@ internal object VideoEnhancementScheduler {
                 }
             } ?: run {
                 val effectivePriority = maxOf(priority.weight, priorityOverrides.remove(key) ?: -1)
-                if (pending.size >= MAX_PENDING_REQUESTS) {
-                    // Keep the queue bounded. A visible/playing request may displace speculative
-                    // prefetch work, but equal- or higher-priority work is never evicted.
-                    val lowestQueued = queue.minWithOrNull(
-                        compareBy<Task> { it.priority }.thenBy { it.sequence },
+                // Keep the queue bounded. A visible/playing request may displace speculative
+                // prefetch work, but equal- or higher-priority work is never evicted.
+                val lowestQueued = if (pending.size >= MAX_PENDING_REQUESTS) {
+                    queue.minWithOrNull(compareBy<Task> { it.priority }.thenBy { it.sequence })
+                } else null
+                if (!shouldAcceptPendingRequest(
+                        pendingCount = pending.size,
+                        maxPending = MAX_PENDING_REQUESTS,
+                        incomingPriority = effectivePriority,
+                        lowestQueuedPriority = lowestQueued?.priority,
                     )
-                    if (lowestQueued == null || effectivePriority <= lowestQueued.priority) {
-                        null
-                    } else {
-                        queue.remove(lowestQueued)
-                        if (pending[lowestQueued.key] === lowestQueued) pending.remove(lowestQueued.key)
-                        lowestQueued.result.complete(null)
-                        createTask(key, effectivePriority, fetch, store).also {
-                            pending[key] = it
-                            queue.add(it)
-                        }
-                    }
+                ) {
+                    null
                 } else {
+                    if (pending.size >= MAX_PENDING_REQUESTS) {
+                        val evicted = checkNotNull(lowestQueued)
+                        queue.remove(evicted)
+                        if (pending[evicted.key] === evicted) pending.remove(evicted.key)
+                        evicted.result.complete(null)
+                    }
                     createTask(key, effectivePriority, fetch, store).also {
                         pending[key] = it
                         queue.add(it)
