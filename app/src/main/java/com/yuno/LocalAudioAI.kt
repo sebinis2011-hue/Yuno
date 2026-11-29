@@ -308,6 +308,7 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
             videoId = id,
             startMs = chunkStartMs,
             durationMs = (sampleCount * 1000.0 / sampleRateHz * chunkSpeed).toLong(),
+            playbackSpeed = chunkSpeed,
             samples = samples.copyOf(sampleCount),
             sampleRate = sampleRateHz,
         )
@@ -338,10 +339,17 @@ object LocalAudioAi {
     private val mutex = Mutex()
     @Volatile private var recognizer: OfflineRecognizer? = null
 
-    fun submit(videoId: String, startMs: Long, durationMs: Long, samples: FloatArray, sampleRate: Int) {
+    fun submit(
+        videoId: String,
+        startMs: Long,
+        durationMs: Long,
+        playbackSpeed: Float,
+        samples: FloatArray,
+        sampleRate: Int,
+    ) {
         if (!WhisperTinyModelManager.installed || !MediaFeatureSettings.audioAnalysisCaptureEnabled) return
         scope.launch {
-            val transcription = runCatching { transcribe(samples, sampleRate, startMs, durationMs) }
+            val transcription = runCatching { transcribe(samples, sampleRate, startMs, durationMs, playbackSpeed) }
                 .onFailure { android.util.Log.w("YunoAudioAI", "Whisper transcription failed", it) }
                 .getOrNull() ?: return@launch
             if (transcription.cues.isEmpty()) return@launch
@@ -364,6 +372,7 @@ object LocalAudioAi {
         sampleRate: Int,
         startMs: Long,
         durationMs: Long,
+        playbackSpeed: Float,
     ): TimedAudioTranscription = mutex.withLock {
         val engine = getRecognizer()
         withContext(Dispatchers.Default) {
@@ -371,7 +380,7 @@ object LocalAudioAi {
             try {
                 stream.acceptWaveform(samples, sampleRate)
                 engine.decode(stream)
-                cuesFromResult(engine.getResult(stream), startMs, durationMs)
+                cuesFromResult(engine.getResult(stream), startMs, durationMs, playbackSpeed)
             } finally {
                 stream.release()
             }
@@ -408,6 +417,7 @@ object LocalAudioAi {
         result: com.k2fsa.sherpa.onnx.OfflineRecognizerResult,
         chunkStartMs: Long,
         chunkDurationMs: Long,
+        playbackSpeed: Float,
     ): TimedAudioTranscription {
         val language = result.lang
             .lowercase(Locale.ROOT)
@@ -428,8 +438,8 @@ object LocalAudioAi {
         fun flush() {
             val line = text.toString().trim()
             if (line.isNotBlank() && cueStart >= 0f) {
-                val start = chunkStartMs + (cueStart * 1000f).toLong().coerceAtLeast(0L)
-                val end = (chunkStartMs + (cueEnd * 1000f).toLong()).coerceAtMost(chunkStartMs + chunkDurationMs)
+                val start = chunkStartMs + (cueStart * 1000f * playbackSpeed).toLong().coerceAtLeast(0L)
+                val end = (chunkStartMs + (cueEnd * 1000f * playbackSpeed).toLong()).coerceAtMost(chunkStartMs + chunkDurationMs)
                 cues += CaptionCue(start, maxOf(start + 250L, end), line)
             }
             text.clear()
