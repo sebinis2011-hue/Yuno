@@ -108,6 +108,7 @@ class PlaybackService : MediaSessionService() {
             .setSeekBackIncrementMs(SeekStep.ms)
             .setSeekForwardIncrementMs(SeekStep.ms)
             .build()
+        audioAnalysisClockUpdater = AudioAnalysisClockUpdater(player).also(player::addListener)
         val openApp = PendingIntent.getActivity(
             this, 0,
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
@@ -146,10 +147,13 @@ class PlaybackService : MediaSessionService() {
 
     private var resumeSaver: ResumeSaver? = null
     private var watchTime: WatchTimeReporter? = null
+    private var audioAnalysisClockUpdater: AudioAnalysisClockUpdater? = null
 
     override fun onDestroy() {
         resumeSaver?.saveNow()
         watchTime?.finish()
+        audioAnalysisClockUpdater?.release()
+        audioAnalysisClockUpdater = null
         session?.run {
             player.release()
             release()
