@@ -141,6 +141,8 @@ object LocalSponsorDetector {
         Regex("""\b(sponsored by|brought to you by|thanks to .* for sponsoring)\b""", RegexOption.IGNORE_CASE),
         Regex("""\b(patrocinado por|este video cuenta con el patrocinio de|gracias a .* por patrocinar)\b""", RegexOption.IGNORE_CASE),
         Regex("""\b(in collaboration with|paid partnership with|en colaboraci[oó]n con)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(paid promotion|sponsored content|paid placement|promotional partner)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(publicidad pagada|contenido patrocinado|colaboración comercial|anuncio patrocinado)\b""", RegexOption.IGNORE_CASE),
     )
 
     fun detect(cues: List<CaptionCue>): List<LocalSponsorCandidate> {
