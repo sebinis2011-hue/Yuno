@@ -73,4 +73,29 @@
     <string name="settings_chapters_open_line">Picking a chapter leaves the list open, so you can go from one to the next</string>
     <string name="settings_auto_pip_title">Picture-in-picture when you leave</string>
     <string name="settings_auto_pip_line">Going home while a video plays keeps it playing in a small window</string>
+
+    <string name="settings_youtube_history_sync">Sync watch history to YouTube</string>
+    <string name="settings_youtube_history_sync_line">Send playback sessions to your signed-in YouTube account. Off: keep playback history only in Yuno.</string>
+    <string name="settings_history_import_title">Import an old watch history</string>
+    <string name="settings_history_import_line">Select the Google Takeout watch-history.json to merge it into the local Yuno history.</string>
+    <string name="settings_history_import_result">Imported %1$d older videos</string>
+    <string name="settings_history_import_error">Could not import this file. Select a Google Takeout watch-history.json file.</string>
+    <string name="settings_local_sponsor_detection">Yuno local sponsor detection</string>
+    <string name="settings_local_sponsor_detection_line">Find explicit sponsorship phrases in timed captions on this device. Suggestions require confirmation and are never auto-skipped.</string>
+    <string name="settings_community_sponsor_segments">Community SponsorBlock segments</string>
+    <string name="settings_community_sponsor_segments_line">Also look up timestamps submitted by the SponsorBlock community.</string>
+
+
+    <string name="settings_ai_model_title">Offline Whisper Tiny model</string>
+    <string name="settings_ai_model_line">Download the multilingual model (~104 MB). It stays on this device. Singing may be transcribed inaccurately.</string>
+    <string name="settings_ai_model_progress">Downloading Whisper: %1$d%%</string>
+    <string name="settings_ai_model_ready">Model downloaded. Audio analysis runs on this device.</string>
+    <string name="settings_ai_model_error">The Whisper model could not be downloaded or verified.</string>
+    <string name="settings_audio_lyrics_title">Extract lyrics from playing audio</string>
+    <string name="settings_audio_lyrics_line">Transcribe audio locally and append timed lines to this video. Singing recognition can be inaccurate.</string>
+    <string name="settings_audio_sponsor_title">Detect sponsorship in audio</string>
+    <string name="settings_audio_sponsor_line">Look for explicit sponsorship phrases in the local transcript. Suggestions never auto-skip.</string>
+    <string name="settings_video_ocr_title">Detect sponsorship text in video</string>
+    <string name="settings_video_ocr_line">Sample frames locally for on-screen sponsor labels. Frames and audio are not uploaded.</string>
+
 </resources>

@@ -12,6 +12,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
@@ -106,6 +107,7 @@ object SharedVideoTexture {
  */
 @Composable
 fun VideoSurface(player: Player?, modifier: Modifier = Modifier) {
+    val currentPlayer = rememberUpdatedState(player)
     AndroidView(
         modifier = modifier,
         factory = { context ->
@@ -121,6 +123,9 @@ fun VideoSurface(player: Player?, modifier: Modifier = Modifier) {
                     override fun onSurfaceTextureUpdated(st: SurfaceTexture) {
                         AvSync.onFrameDrawn()
                         VideoTopSampler.onVideoFrame()
+                        currentPlayer.value?.let { activePlayer ->
+                            LocalVideoSponsorOcr.onFrame(this@apply, activePlayer)
+                        }
                     }
                 }
                 addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {

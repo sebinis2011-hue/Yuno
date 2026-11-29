@@ -24,3 +24,6 @@
 # and method names and line numbers so a stack trace reads without a mapping file (the source is public).
 -dontobfuscate
 -keepattributes SourceFile,LineNumberTable
+
+# sherpa-onnx binds Kotlin model/config classes to native JNI methods by their API names.
+-keep class com.k2fsa.sherpa.onnx.** { *; }
