@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -16,6 +17,8 @@ import java.util.Locale
 object LyricsStore {
     private var prefs: SharedPreferences? = null
     private const val MAX_LRC_CHARS = 1_000_000
+    var revision by mutableIntStateOf(0)
+        private set
 
     fun init(context: Context) {
         prefs = context.getSharedPreferences("local_lyrics", Context.MODE_PRIVATE)
@@ -39,6 +42,25 @@ object LyricsStore {
             ?.putString("lrc:$videoId", lrc)
             ?.putString("language:$videoId", sourceLanguageTag)
             ?.apply()
+        revision++
+    }
+
+    /** Merge a new audio-transcribed span into the local LRC without replacing existing lines. */
+    fun appendTranscription(videoId: String, cues: List<CaptionCue>, languageTag: String = "en"): Int {
+        if (cues.isEmpty() || videoId.isBlank()) return 0
+        val previous = read(videoId)
+        val language = previous?.second ?: languageTag.takeIf {
+            it.matches(Regex("[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*"))
+        } ?: "en"
+        val oldCues = previous?.first?.let(LrcParser::parse).orEmpty()
+        val known = oldCues.mapTo(HashSet()) { it.startMs to it.text.trim() }
+        val additions = cues.filter { cue ->
+            cue.text.isNotBlank() && known.add(cue.startMs to cue.text.trim())
+        }
+        if (additions.isEmpty()) return 0
+        val merged = (oldCues + additions).sortedBy { it.startMs }
+        write(videoId, LrcFormatter.format(merged), language)
+        return additions.size
     }
 
     fun delete(videoId: String) {
@@ -47,6 +69,20 @@ object LyricsStore {
             ?.remove("language:$videoId")
             ?.apply()
     }
+}
+
+/** Writes timed cues as standard LRC with centisecond precision. */
+object LrcFormatter {
+    fun format(cues: List<CaptionCue>): String = cues
+        .filter { it.text.isNotBlank() }
+        .sortedBy { it.startMs }
+        .joinToString("\n") { cue ->
+            val centiseconds = cue.startMs.coerceAtLeast(0L) / 10L
+            val minutes = centiseconds / 6_000L
+            val seconds = (centiseconds / 100L) % 60L
+            val fraction = centiseconds % 100L
+            String.format(Locale.ROOT, "[%02d:%02d.%02d]%s", minutes, seconds, fraction, cue.text.trim())
+        }
 }
 
 /**
@@ -144,6 +180,15 @@ class LyricsState(private val scope: CoroutineScope) {
             String.format(Locale.ROOT, "[%02d:%02d.%02d]%s", minutes, seconds, fraction, cue.text)
         }
         importLrc(lrc, sourceLanguage)
+    }
+
+    fun refreshFromStore() {
+        val id = videoId ?: return
+        val saved = LyricsStore.read(id) ?: return
+        sourceLanguageTag = saved.second
+        original = LrcParser.parse(saved.first).takeIf { it.isNotEmpty() }
+        translated = null
+        error = null
     }
 
     fun showOriginal() {
