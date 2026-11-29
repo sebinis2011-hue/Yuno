@@ -116,7 +116,7 @@ object WhisperTinyModelManager {
                             }
                         }
                         if (written != asset.bytes) error("Unexpected file size for " + asset.name)
-                        val actualHash = digest.digest().joinToString("") { "%02x".format(it) }
+                        val actualHash = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
                         if (actualHash != asset.sha256) error("SHA-256 verification failed for " + asset.name)
                     }
                 if (!partial.renameTo(target)) error("Could not install " + asset.name)
@@ -257,7 +257,7 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
     }
 
     override fun handleBuffer(buffer: ByteBuffer) {
-        if (!MediaFeatureSettings.audioAnalysisCaptureEnabled) {
+        if (!WhisperTinyModelManager.installed || !MediaFeatureSettings.audioAnalysisCaptureEnabled) {
             synchronized(lock) { clearChunk() }
             return
         }
