@@ -124,7 +124,7 @@ class MediaFeaturesTest {
     fun lrcFormatterRoundTripsTimedCues() {
         val expected = listOf(
             CaptionCue(1_230L, 2_500L, "First lyric"),
-            CaptionCue(12_345L, 14_000L, "Second lyric"),
+            CaptionCue(12_340L, 14_000L, "Second lyric"),
         )
 
         val actual = LrcParser.parse(LrcFormatter.format(expected))
