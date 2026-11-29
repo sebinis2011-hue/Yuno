@@ -43,6 +43,7 @@ internal object VideoEnhancementScheduler {
     private const val RYD_RATE_LIMIT_KEY = "retry_at_ryd"
     private const val DEARROW_RATE_LIMIT_KEY = "retry_at_dearrow"
     private const val MAX_CACHE_ENTRIES = 512
+    internal const val MAX_PENDING_REQUESTS = 64
     private const val PREFS = "video_enhancement_cache"
     private const val RYD_PREFIX = "cache_ryd_"
     private const val DEARROW_PREFIX = "cache_dearrow_"
@@ -180,21 +181,59 @@ internal object VideoEnhancementScheduler {
                     existing.priority = priority.weight
                     queue.add(existing)
                 }
-            } ?: Task(
-                key = key,
-                priority = maxOf(priority.weight, priorityOverrides.remove(key) ?: -1),
-                sequence = ++sequence,
-                fetch = fetch,
-                store = { value -> @Suppress("UNCHECKED_CAST") store(value as T?) },
-            ).also {
-                pending[key] = it
-                queue.add(it)
+            } ?: run {
+                val effectivePriority = maxOf(priority.weight, priorityOverrides.remove(key) ?: -1)
+                if (pending.size >= MAX_PENDING_REQUESTS) {
+                    // Keep the queue bounded. A visible/playing request may displace speculative
+                    // prefetch work, but equal- or higher-priority work is never evicted.
+                    val lowestQueued = queue.minWithOrNull(
+                        compareBy<Task> { it.priority }.thenBy { it.sequence },
+                    )
+                    if (lowestQueued == null || effectivePriority <= lowestQueued.priority) {
+                        null
+                    } else {
+                        queue.remove(lowestQueued)
+                        if (pending[lowestQueued.key] === lowestQueued) pending.remove(lowestQueued.key)
+                        lowestQueued.result.complete(null)
+                        createTask(key, effectivePriority, fetch, store).also {
+                            pending[key] = it
+                            queue.add(it)
+                        }
+                    }
+                } else {
+                    createTask(key, effectivePriority, fetch, store).also {
+                        pending[key] = it
+                        queue.add(it)
+                    }
+                }
             }
-        }
+        } ?: return null
         wakeups.trySend(Unit)
         @Suppress("UNCHECKED_CAST")
         return task.result.await() as T?
     }
+
+    private fun <T : Any> createTask(
+        key: String,
+        priority: Int,
+        fetch: () -> T?,
+        store: (T?) -> Unit,
+    ): Task = Task(
+        key = key,
+        priority = priority,
+        sequence = ++sequence,
+        fetch = fetch,
+        store = { value -> @Suppress("UNCHECKED_CAST") store(value as T?) },
+    )
+
+    /** Whether a new request can enter a full queue, optionally displacing lower-priority work. */
+    internal fun shouldAcceptPendingRequest(
+        pendingCount: Int,
+        maxPending: Int,
+        incomingPriority: Int,
+        lowestQueuedPriority: Int?,
+    ): Boolean = pendingCount < maxPending ||
+        (lowestQueuedPriority != null && incomingPriority > lowestQueuedPriority)
 
     private suspend fun drainQueue() {
         while (true) {

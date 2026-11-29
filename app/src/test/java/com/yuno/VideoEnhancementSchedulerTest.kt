@@ -71,6 +71,47 @@ class VideoEnhancementSchedulerTest {
         assertTrue(VideoEnhancementScheduler.DEARROW_EMPTY_CACHE_TTL_MS >= 12 * 60 * 60 * 1000L)
     }
 
+    @Test fun pendingQueueAcceptsRequestsBelowItsLimit() {
+        assertTrue(
+            VideoEnhancementScheduler.shouldAcceptPendingRequest(
+                pendingCount = 63,
+                maxPending = 64,
+                incomingPriority = 1,
+                lowestQueuedPriority = 0,
+            ),
+        )
+    }
+
+    @Test fun visibleRequestCanDisplaceSpeculativePrefetchWhenQueueIsFull() {
+        assertTrue(
+            VideoEnhancementScheduler.shouldAcceptPendingRequest(
+                pendingCount = 64,
+                maxPending = 64,
+                incomingPriority = 1,
+                lowestQueuedPriority = 0,
+            ),
+        )
+    }
+
+    @Test fun fullQueueDoesNotDisplaceEqualOrHigherPriorityWork() {
+        assertFalse(
+            VideoEnhancementScheduler.shouldAcceptPendingRequest(
+                pendingCount = 64,
+                maxPending = 64,
+                incomingPriority = 1,
+                lowestQueuedPriority = 1,
+            ),
+        )
+        assertFalse(
+            VideoEnhancementScheduler.shouldAcceptPendingRequest(
+                pendingCount = 64,
+                maxPending = 64,
+                incomingPriority = 0,
+                lowestQueuedPriority = 1,
+            ),
+        )
+    }
+
     @Test fun cacheIsNotTrustedWhenDeviceClockMovesBackwards() {
         assertFalse(
             VideoEnhancementScheduler.isCacheFresh(

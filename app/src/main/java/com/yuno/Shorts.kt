@@ -174,6 +174,9 @@ private const val TAG = "Yuno"
 /** Players for the short before (swiping back), this one and the two after it. */
 private const val PoolSize = 4
 private const val TickMs = 150L
+/** Keep only a small neighborhood of community metadata in memory while browsing an endless feed. */
+private const val CommunityMetadataBehind = 3
+private const val CommunityMetadataAhead = 5
 /** Each short's player loads it whole (a short is ≤ 3 min), within this much memory. */
 private const val ShortBufferBytes = 20 * 1024 * 1024
 private const val ShortBufferMs = 180_000
@@ -560,6 +563,7 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
         startLogged = false
         val p = assigned[index]
         val id = items.getOrNull(index)?.id
+        trimCommunityMetadata()
         id?.let { loadCommunityVotes(it, EnhancementPriority.Visible) }
         readyWhenShown = when {
             p?.firstFrame == true -> if (p.banked) "first frame ready, banked" else "first frame ready"
@@ -918,12 +922,14 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
         voteJobs[id] = scope.launch {
             try {
                 val votes = VideoEnhancementScheduler.votes(id, priority)
-                votes?.likes?.takeIf { it >= 0L }?.let { communityLikes[id] = it }
-                votes?.dislikes?.takeIf { it >= 0L }?.let { communityDislikes[id] = it }
-                // Match the durable cache lifetime: a miss is retried after five minutes, not forever.
-                val ttl = if (votes == null) VideoEnhancementScheduler.RYD_EMPTY_CACHE_TTL_MS
-                    else VideoEnhancementScheduler.RYD_CACHE_TTL_MS
-                voteRetryAt[id] = SystemClock.elapsedRealtime() + ttl
+                if (isCommunityMetadataRelevant(id)) {
+                    votes?.likes?.takeIf { it >= 0L }?.let { communityLikes[id] = it }
+                    votes?.dislikes?.takeIf { it >= 0L }?.let { communityDislikes[id] = it }
+                    // Keep the in-memory retry window aligned with the durable cache.
+                    val ttl = if (votes == null) VideoEnhancementScheduler.RYD_EMPTY_CACHE_TTL_MS
+                        else VideoEnhancementScheduler.RYD_CACHE_TTL_MS
+                    voteRetryAt[id] = SystemClock.elapsedRealtime() + ttl
+                }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 Log.w(TAG, "shorts: Return YouTube Dislike votes for $id", error)
@@ -950,10 +956,12 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
                 val branding = VideoEnhancementScheduler.branding(
                     id, item.thumbnail, item.durationSec, item.title, priority,
                 )
-                if (branding != null) communityBranding[id] = branding
-                val ttl = if (branding == null) VideoEnhancementScheduler.DEARROW_EMPTY_CACHE_TTL_MS
-                    else VideoEnhancementScheduler.DEARROW_CACHE_TTL_MS
-                brandingRetryAt[id] = SystemClock.elapsedRealtime() + ttl
+                if (isCommunityMetadataRelevant(id)) {
+                    if (branding != null) communityBranding[id] = branding
+                    val ttl = if (branding == null) VideoEnhancementScheduler.DEARROW_EMPTY_CACHE_TTL_MS
+                        else VideoEnhancementScheduler.DEARROW_CACHE_TTL_MS
+                    brandingRetryAt[id] = SystemClock.elapsedRealtime() + ttl
+                }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 Log.w(TAG, "shorts: DeArrow for $id", error)
@@ -962,6 +970,29 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
                 brandingJobs.remove(id)
             }
         }
+    }
+
+    /**
+     * Retain only metadata near the current pager position. The persistent scheduler cache keeps
+     * results for revisits, so retaining every ID from an endless Shorts session wastes RAM.
+     */
+    private fun communityMetadataWindow(): Set<String> {
+        if (items.isEmpty()) return emptySet()
+        val first = (index - CommunityMetadataBehind).coerceAtLeast(0)
+        val last = (index + CommunityMetadataAhead).coerceAtMost(items.lastIndex)
+        return (first..last).mapNotNullTo(HashSet()) { items.getOrNull(it)?.id }
+    }
+
+    private fun isCommunityMetadataRelevant(id: String): Boolean =
+        id in communityMetadataWindow()
+
+    private fun trimCommunityMetadata() {
+        val keep = communityMetadataWindow()
+        communityLikes.keys.toList().filterNot(keep::contains).forEach(communityLikes::remove)
+        communityDislikes.keys.toList().filterNot(keep::contains).forEach(communityDislikes::remove)
+        communityBranding.keys.toList().filterNot(keep::contains).forEach(communityBranding::remove)
+        voteRetryAt.keys.toList().filterNot(keep::contains).forEach(voteRetryAt::remove)
+        brandingRetryAt.keys.toList().filterNot(keep::contains).forEach(brandingRetryAt::remove)
     }
 
     /** Watched Shorts join the account's history, as on YouTube (the start ping; no watch time). */
