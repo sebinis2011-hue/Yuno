@@ -87,9 +87,11 @@ class MediaFeaturesTest {
             ),
         )
 
-        assertEquals(1, draft.size)
-        assertEquals("A lyric line", draft.single().text)
-        assertFalse(draft.single().sound)
+        // Repeated lyric lines at different times must stay separate for synchronization.
+        assertEquals(2, draft.size)
+        assertEquals(listOf("A lyric line", "A lyric line"), draft.map { it.text })
+        assertEquals(listOf(1_000L, 2_000L), draft.map { it.startMs })
+        assertFalse(draft.any { it.sound })
     }
     @Test
     fun pcm16StereoIsDownmixedToMonoWithoutChangingSamples() {
