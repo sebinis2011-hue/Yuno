@@ -117,7 +117,7 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         player.setVideoFrameMetadataListener { _, releaseTimeNs, _, _ -> AvSync.onFrameReleased(releaseTimeNs) }
-        player.addListener(SponsorSkipper(player))
+        sponsorSkipper = SponsorSkipper(player).also(player::addListener)
         player.addListener(SpeedKeeper(player))
         // Before the session's own listener: the UI must see the recovery when the error reaches it.
         player.addListener(StreamRecoverer(player, sources, resolver))
@@ -150,6 +150,7 @@ class PlaybackService : MediaSessionService() {
     private var resumeSaver: ResumeSaver? = null
     private var watchTime: WatchTimeReporter? = null
     private var audioAnalysisClockUpdater: AudioAnalysisClockUpdater? = null
+    private var sponsorSkipper: SponsorSkipper? = null
 
     override fun onDestroy() {
         resumeSaver?.saveNow()
@@ -157,6 +158,8 @@ class PlaybackService : MediaSessionService() {
         watchTime = null
         audioAnalysisClockUpdater?.release()
         audioAnalysisClockUpdater = null
+        sponsorSkipper?.release()
+        sponsorSkipper = null
         session?.run {
             player.release()
             release()
@@ -512,24 +515,36 @@ private class SpeedKeeper(private val player: ExoPlayer) : Player.Listener {
 private class SponsorSkipper(private val player: ExoPlayer) : Player.Listener {
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
+    @Volatile private var released = false
+
+    fun release() {
+        released = true
+        io.shutdownNow()
+    }
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+        if (released) return
         val id = mediaItem?.mediaId?.takeIf { it.isNotBlank() } ?: return
-        io.execute {
-            val segments = SponsorBlock.fetch(id)
-            main.post {
-                SponsorBlock.forUi[id] = segments
-                // Still the same item? (The user may have moved on during the lookup.)
-                if (player.currentMediaItem?.mediaId != id) return@post
-                val index = player.currentMediaItemIndex
-                segments.forEach { segment ->
-                    player.createMessage { _, _ -> skip(id, segment) }
-                        .setLooper(Looper.getMainLooper())
-                        .setPosition(index, segment.startMs)
-                        .send()
+        runCatching {
+            io.execute {
+                if (released) return@execute
+                val segments = SponsorBlock.fetch(id)
+                if (released) return@execute
+                main.post {
+                    if (released) return@post
+                    SponsorBlock.forUi[id] = segments
+                    // Still the same item? (The user may have moved on during the lookup.)
+                    if (player.currentMediaItem?.mediaId != id) return@post
+                    val index = player.currentMediaItemIndex
+                    segments.forEach { segment ->
+                        player.createMessage { _, _ -> skip(id, segment) }
+                            .setLooper(Looper.getMainLooper())
+                            .setPosition(index, segment.startMs)
+                            .send()
+                    }
                 }
             }
-        }
+        }.onFailure { if (!released) Log.w("Yuno", "Could not schedule SponsorBlock lookup", it) }
     }
 
     private fun skip(videoId: String, segment: SponsorBlock.Segment) {
@@ -549,6 +564,7 @@ private class SponsorSkipper(private val player: ExoPlayer) : Player.Listener {
         val start = android.os.SystemClock.uptimeMillis()
         val step = object : Runnable {
             override fun run() {
+                if (released) return
                 val t = ((android.os.SystemClock.uptimeMillis() - start).toFloat() / durationMs).coerceIn(0f, 1f)
                 player.volume = from + (to - from) * t
                 if (t < 1f) main.postDelayed(this, 16) else then()
