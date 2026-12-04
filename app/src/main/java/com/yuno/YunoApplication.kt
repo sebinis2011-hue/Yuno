@@ -71,11 +71,15 @@ class YunoApplication : Application(), ImageLoaderFactory {
         if ((uiHidden && !MediaFeatureSettings.audioAnalysisCaptureEnabled) || backgroundPressure) {
             LocalAudioAi.trimMemory()
         }
+        if (uiHidden || backgroundPressure) {
+            LocalVideoSponsorOcr.trimMemory()
+        }
     }
 
     override fun onLowMemory() {
         super.onLowMemory()
         LocalAudioAi.trimMemory()
+        LocalVideoSponsorOcr.trimMemory()
     }
 
     // Thumbnails are in every list and the player; a short crossfade replaces pop-in.
