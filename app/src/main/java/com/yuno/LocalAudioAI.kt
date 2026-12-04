@@ -588,15 +588,19 @@ object LocalAudioAi {
 
 /** Sparse OCR of the already-rendered video; bitmaps are never retained or uploaded. */
 object LocalVideoSponsorOcr {
-    private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
-    @Volatile private var inFlight = false
-    @Volatile private var lastSampleMs = 0L
+    private val lock = Any()
+    private var recognizer: com.google.mlkit.vision.text.TextRecognizer? = null
+    private var releasePending = false
+    private var inFlight = false
+    private var lastSampleMs = 0L
 
     fun onFrame(view: TextureView, player: Player) {
         if (!MediaFeatureSettings.localVideoSponsorOcrEnabled || !player.isPlaying) return
         val videoId = player.currentMediaItem?.mediaId?.takeIf { it.isNotBlank() } ?: return
         val now = SystemClock.elapsedRealtime()
-        if (inFlight || now - lastSampleMs < MIN_SAMPLE_GAP_MS) return
+        synchronized(lock) {
+            if (inFlight || now - lastSampleMs < MIN_SAMPLE_GAP_MS) return
+        }
         if (!view.isAvailable || view.width < 2 || view.height < 2) return
 
         val scale = min(1f, MAX_EDGE.toFloat() / maxOf(view.width, view.height))
@@ -604,25 +608,75 @@ object LocalVideoSponsorOcr {
         val height = (view.height * scale).toInt().coerceAtLeast(1)
         val bitmap = runCatching { view.getBitmap(width, height) }.getOrNull() ?: return
         val positionMs = player.currentPosition.coerceAtLeast(0L)
-        inFlight = true
-        lastSampleMs = now
-        recognizer.process(InputImage.fromBitmap(bitmap, 0))
-            .addOnSuccessListener { vision ->
-                val recognised = vision.textBlocks
-                    .flatMap { block -> block.lines }
-                    .joinToString(" ") { it.text }
-                    .replace(Regex("\\s+"), " ")
-                    .trim()
-                if (recognised.isNotBlank() && player.currentMediaItem?.mediaId == videoId) {
-                    val cue = CaptionCue(positionMs, positionMs + OCR_WINDOW_MS, recognised)
-                    SponsorBlock.addLocalSuggestions(videoId, LocalSponsorDetector.detect(listOf(cue)))
-                }
+        val activeRecognizer = synchronized(lock) {
+            if (inFlight || now - lastSampleMs < MIN_SAMPLE_GAP_MS) {
+                bitmap.recycle()
+                return
             }
+            val instance = runCatching {
+                recognizer ?: com.google.mlkit.vision.text.TextRecognition
+                    .getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                    .also { recognizer = it }
+            }.onFailure { android.util.Log.w("YunoVideoAI", "Could not initialize frame OCR", it) }
+                .getOrNull()
+            if (instance == null) {
+                bitmap.recycle()
+                return
+            }
+            inFlight = true
+            lastSampleMs = now
+            instance
+        }
+
+        val task = runCatching { activeRecognizer.process(InputImage.fromBitmap(bitmap, 0)) }
+            .onFailure {
+                bitmap.recycle()
+                finishRecognition()
+                android.util.Log.w("YunoVideoAI", "Could not start frame OCR", it)
+            }
+            .getOrNull() ?: return
+
+        task.addOnSuccessListener { vision ->
+            val recognised = vision.textBlocks
+                .flatMap { block -> block.lines }
+                .joinToString(" ") { it.text }
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (recognised.isNotBlank() && player.currentMediaItem?.mediaId == videoId) {
+                val cue = CaptionCue(positionMs, positionMs + OCR_WINDOW_MS, recognised)
+                SponsorBlock.addLocalSuggestions(videoId, LocalSponsorDetector.detect(listOf(cue)))
+            }
+        }
             .addOnFailureListener { android.util.Log.w("YunoVideoAI", "Frame OCR failed", it) }
             .addOnCompleteListener {
                 bitmap.recycle()
-                inFlight = false
+                finishRecognition()
             }
+    }
+
+    /** Close ML Kit's native recognizer now, or immediately after an active frame finishes. */
+    fun trimMemory() {
+        synchronized(lock) {
+            if (inFlight) {
+                releasePending = true
+            } else {
+                closeRecognizerLocked()
+            }
+        }
+    }
+
+    private fun finishRecognition() {
+        synchronized(lock) {
+            inFlight = false
+            if (releasePending) closeRecognizerLocked()
+        }
+    }
+
+    private fun closeRecognizerLocked() {
+        runCatching { recognizer?.close() }
+            .onFailure { android.util.Log.w("YunoVideoAI", "Could not release frame OCR", it) }
+        recognizer = null
+        releasePending = false
     }
 
     private const val MAX_EDGE = 640
