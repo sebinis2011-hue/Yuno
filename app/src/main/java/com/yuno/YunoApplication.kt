@@ -66,7 +66,7 @@ class YunoApplication : Application(), ImageLoaderFactory {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        val uiHidden = level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
+        val uiHidden = level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
         val backgroundPressure = level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
         if (backgroundPressure) {
             LocalAudioAi.trimMemory(suspendCapture = true)
