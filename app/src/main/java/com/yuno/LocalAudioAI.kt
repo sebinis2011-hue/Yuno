@@ -280,7 +280,10 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
     }
 
     override fun handleBuffer(buffer: ByteBuffer) {
-        if (!WhisperTinyModelManager.installed || !MediaFeatureSettings.audioAnalysisCaptureEnabled) {
+        if (!WhisperTinyModelManager.installed ||
+            !MediaFeatureSettings.audioAnalysisCaptureEnabled ||
+            LocalAudioAi.captureSuspendedForMemoryPressure
+        ) {
             synchronized(lock) {
                 clearChunk()
                 AudioChunkBufferPool.recycle(samples)
@@ -414,6 +417,14 @@ object LocalAudioAi {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val inferenceRunning = AtomicBoolean(false)
     @Volatile private var recognizer: OfflineRecognizer? = null
+    @Volatile
+    var captureSuspendedForMemoryPressure = false
+        private set
+    private var releaseAfterInference = false
+
+    fun resumeAfterMemoryPressure() {
+        captureSuspendedForMemoryPressure = false
+    }
 
     fun submit(
         videoId: String,
@@ -423,7 +434,10 @@ object LocalAudioAi {
         sampleCount: Int,
         sampleRate: Int,
     ): Boolean {
-        if (!WhisperTinyModelManager.installed || !MediaFeatureSettings.audioAnalysisCaptureEnabled) return false
+        if (!WhisperTinyModelManager.installed ||
+            !MediaFeatureSettings.audioAnalysisCaptureEnabled ||
+            captureSuspendedForMemoryPressure
+        ) return false
         if (sampleCount <= 0 || sampleCount > samples.size) return false
         // At most one model run can own a PCM window; a busy recognizer drops rather than queues.
         if (!inferenceRunning.compareAndSet(false, true)) {
@@ -452,24 +466,39 @@ object LocalAudioAi {
                     )
                 }
             } finally {
-                AudioChunkBufferPool.recycle(samples)
-                inferenceRunning.set(false)
+                synchronized(this@LocalAudioAi) {
+                    AudioChunkBufferPool.recycle(samples)
+                    inferenceRunning.set(false)
+                    if (releaseAfterInference) {
+                        releaseRecognizerLocked()
+                        AudioChunkBufferPool.clear()
+                        releaseAfterInference = false
+                    }
+                }
             }
         }
         return true
     }
 
-    /** Drop the native model under memory pressure; it will be loaded lazily on the next opt-in run. */
-    fun trimMemory() {
+    /** Stop local inference while backgrounded under pressure and release the model safely. */
+    fun trimMemory(suspendCapture: Boolean = false) {
+        if (suspendCapture) captureSuspendedForMemoryPressure = true
         scope.launch {
             synchronized(this@LocalAudioAi) {
-                if (!inferenceRunning.get()) {
-                    recognizer?.release()
-                    recognizer = null
+                if (inferenceRunning.get()) {
+                    releaseAfterInference = true
+                } else {
+                    releaseRecognizerLocked()
                 }
                 AudioChunkBufferPool.clear()
             }
         }
+    }
+
+    private fun releaseRecognizerLocked() {
+        runCatching { recognizer?.release() }
+            .onFailure { android.util.Log.w("YunoAudioAI", "Could not release Whisper model", it) }
+        recognizer = null
     }
 
     private suspend fun transcribe(
