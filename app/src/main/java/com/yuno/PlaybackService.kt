@@ -409,29 +409,35 @@ private class WatchTimeReporter(private val player: ExoPlayer) : Player.Listener
 }
 
 /**
- * Keeps the last 3 minutes of the video in memory (rewinds and replays within them are
- * instant) and loads ahead as far as a memory budget allows, topping up continuously.
+ * Bounds compressed media buffering separately from the Java large-heap limit.
  *
- * The budget covers the back buffer too (the allocator counts both), so it is 60% of the
- * app's large heap (largeHeap is on): ~300 MB on a Pixel. At 1080p (~7 Mbps) that is 3 min
- * behind + ~2 min ahead; far more ahead at lower qualities.
- * However full the budget, the player always loads [MIN_AHEAD_MS] ahead, so a full back
- * buffer can never starve playback.
- * Starting needs 1 s of media (2 s after a stall): at 1080p60 that halves what must download
- * before the first frame.
+ * The allocator budget is based on the normal memory class, not largeMemoryClass:
+ * codec, graphics and JNI allocations still compete for physical process memory.
+ * A short back buffer and a forward-time ceiling prevent low-bitrate streams from
+ * growing an unexpectedly large buffer.
  */
+internal fun calculatePlaybackBufferBudgetBytes(memoryClassMb: Int, isLowRamDevice: Boolean): Long {
+    val percent = if (isLowRamDevice) 20L else 25L
+    val calculated = memoryClassMb.coerceAtLeast(1).toLong() * 1024L * 1024L * percent / 100L
+    return calculated.coerceIn(MIN_BUFFER_BUDGET_BYTES, MAX_BUFFER_BUDGET_BYTES)
+}
+
+private const val MIN_BUFFER_BUDGET_BYTES = 32L * 1024L * 1024L
+private const val MAX_BUFFER_BUDGET_BYTES = 96L * 1024L * 1024L
+
 @OptIn(UnstableApi::class)
 private class MemoryBudgetLoadControl(
     context: Context,
-    private val budgetBytes: Long = context.getSystemService(ActivityManager::class.java)
-        .largeMemoryClass * 1024L * 1024L * 60 / 100,
+    private val budgetBytes: Long = context.getSystemService(ActivityManager::class.java).let { manager ->
+        calculatePlaybackBufferBudgetBytes(manager.memoryClass, manager.isLowRamDevice)
+    },
     private val inner: DefaultLoadControl = DefaultLoadControl.Builder()
-        .setBufferDurationsMs(MIN_AHEAD_MS, Int.MAX_VALUE, 1_000, 2_000)
+        .setBufferDurationsMs(MIN_AHEAD_MS, MAX_BUFFER_MS, 1_000, 2_000)
         .setBackBuffer(BACK_BUFFER_MS, /* retainBackBufferFromKeyframe = */ true)
         .setTargetBufferBytes(budgetBytes.toInt())
         .build(),
 ) : LoadControl {
-    // Forwarded one by one: Kotlin's `by` delegation skips Java default methods, and every
+    // Forwarded one by one: Kotlin's by delegation skips Java default methods, and every
     // method the player calls is one (the old defaults throw "not implemented").
     override fun onPrepared(playerId: PlayerId) = inner.onPrepared(playerId)
     override fun onTracksSelected(
@@ -455,18 +461,19 @@ private class MemoryBudgetLoadControl(
     ) = inner.shouldContinuePreloading(playerId, timeline, mediaPeriodId, bufferedDurationUs)
 
     override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {
-        // Media time drains faster at higher speeds; keep the same wall-clock cushion.
+        // Keep 15 seconds of minimum forward buffer, including at playback speeds above 1x.
         val minAheadUs = (MIN_AHEAD_MS * 1_000L * maxOf(1f, parameters.playbackSpeed)).toLong()
         if (parameters.bufferedDurationUs < minAheadUs) return true
+        if (parameters.bufferedDurationUs >= MAX_BUFFER_MS * 1_000L) return false
         return inner.getAllocator(parameters.playerId).totalBytesAllocated < budgetBytes
     }
 
     companion object {
         const val MIN_AHEAD_MS = 15_000
-        const val BACK_BUFFER_MS = 3 * 60_000
+        const val MAX_BUFFER_MS = 90_000
+        const val BACK_BUFFER_MS = 30_000
     }
 }
-
 /**
  * Each video starts at 1×, or at the remembered speed ([PlaybackSpeed]). Only a new video
  * resets it: fresh links (StreamRecoverer) or a quality switch reload the same video and keep
