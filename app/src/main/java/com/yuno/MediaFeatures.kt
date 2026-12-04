@@ -93,7 +93,14 @@ object MediaFeatureSettings {
     }
 
     private fun updateAudioCaptureEnabled() {
-        audioAnalysisCaptureEnabled = localAudioLyricsEnabled || localAudioSponsorDetectionEnabled
+        val enabled = localAudioLyricsEnabled || localAudioSponsorDetectionEnabled
+        audioAnalysisCaptureEnabled = enabled
+        if (enabled) {
+            LocalAudioAi.resumeAfterMemoryPressure()
+        } else {
+            // The optional Whisper model is no longer useful; release native memory promptly.
+            LocalAudioAi.trimMemory()
+        }
     }
 }
 
