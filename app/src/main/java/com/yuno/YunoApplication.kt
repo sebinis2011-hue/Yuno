@@ -63,6 +63,18 @@ class YunoApplication : Application(), ImageLoaderFactory {
         )
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level == TRIM_MEMORY_UI_HIDDEN || level >= TRIM_MEMORY_RUNNING_LOW) {
+            LocalAudioAi.trimMemory()
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        LocalAudioAi.trimMemory()
+    }
+
     // Thumbnails are in every list and the player; a short crossfade replaces pop-in.
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         .crossfade(180)
