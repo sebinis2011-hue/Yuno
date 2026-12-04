@@ -13,7 +13,7 @@ class PlaybackBufferBudgetTest {
 
     @Test
     fun lowRamDeviceUsesSmallerBudget() {
-        assertEquals(51L * mib + 200L * 1024L, calculatePlaybackBufferBudgetBytes(256, true))
+        assertEquals(51L * mib + mib / 5L, calculatePlaybackBufferBudgetBytes(256, true))
     }
 
     @Test
