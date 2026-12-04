@@ -30,6 +30,7 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.math.min
 import kotlinx.coroutines.CoroutineScope
@@ -208,18 +209,28 @@ class AudioAnalysisClockUpdater(private val player: Player) : Player.Listener {
 
 /** Converts read-only PCM16 or float buffers into mono float samples for Whisper. */
 internal object PcmAudioDecoder {
-    fun toMono(buffer: ByteBuffer, channels: Int, encoding: Int): FloatArray {
-        if (channels <= 0) return FloatArray(0)
+    private fun bytesPerSample(encoding: Int): Int = when (encoding) {
+        C.ENCODING_PCM_16BIT -> 2
+        C.ENCODING_PCM_FLOAT -> 4
+        else -> 0
+    }
+
+    fun frameCount(buffer: ByteBuffer, channels: Int, encoding: Int): Int {
+        val bytes = bytesPerSample(encoding)
+        if (channels <= 0 || bytes == 0) return 0
+        return buffer.remaining() / (channels * bytes)
+    }
+
+    /** Decodes into a caller-owned scratch array; the input buffer's position is unchanged. */
+    fun decodeInto(buffer: ByteBuffer, channels: Int, encoding: Int, output: FloatArray): Int {
+        val bytes = bytesPerSample(encoding)
+        if (channels <= 0 || bytes == 0) return 0
         val input = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
-        val bytesPerSample = when (encoding) {
-            C.ENCODING_PCM_16BIT -> 2
-            C.ENCODING_PCM_FLOAT -> 4
-            else -> return FloatArray(0)
-        }
-        val frameBytes = channels * bytesPerSample
+        val frameBytes = channels * bytes
         val frames = input.remaining() / frameBytes
-        if (frames <= 0) return FloatArray(0)
-        return FloatArray(frames) {
+        if (frames == 0 || output.size < frames) return 0
+
+        for (frame in 0 until frames) {
             var sum = 0f
             repeat(channels) {
                 sum += when (encoding) {
@@ -228,8 +239,16 @@ internal object PcmAudioDecoder {
                     else -> 0f
                 }
             }
-            (sum / channels).coerceIn(-1f, 1f)
+            output[frame] = (sum / channels).coerceIn(-1f, 1f)
         }
+        return frames
+    }
+
+    /** Convenience wrapper for tests and non-real-time callers. */
+    fun toMono(buffer: ByteBuffer, channels: Int, encoding: Int): FloatArray {
+        val frames = frameCount(buffer, channels, encoding)
+        if (frames == 0) return FloatArray(0)
+        return FloatArray(frames).also { decodeInto(buffer, channels, encoding, it) }
     }
 }
 
@@ -248,6 +267,8 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
     private var chunkSpeed = 1f
     private var sampleCount = 0
     private var samples = FloatArray(0)
+    // Reused for every AudioBufferSink callback instead of allocating one FloatArray per buffer.
+    private var monoScratch = FloatArray(0)
 
     override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) {
         synchronized(lock) {
@@ -260,14 +281,23 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
 
     override fun handleBuffer(buffer: ByteBuffer) {
         if (!WhisperTinyModelManager.installed || !MediaFeatureSettings.audioAnalysisCaptureEnabled) {
-            synchronized(lock) { clearChunk() }
+            synchronized(lock) {
+                clearChunk()
+                AudioChunkBufferPool.recycle(samples)
+                samples = FloatArray(0)
+            }
             return
         }
+
         val clock = AudioPlaybackClock.snapshot
         val id = clock.videoId ?: return
         if (!clock.playing || sampleRateHz <= 0 || channelCount <= 0) return
-        val mono = PcmAudioDecoder.toMono(buffer, channelCount, encoding)
-        if (mono.isEmpty()) return
+
+        val frames = PcmAudioDecoder.frameCount(buffer, channelCount, encoding)
+        if (frames <= 0) return
+        if (monoScratch.size < frames) monoScratch = FloatArray(frames)
+        val decodedFrames = PcmAudioDecoder.decodeInto(buffer, channelCount, encoding, monoScratch)
+        if (decodedFrames <= 0) return
 
         synchronized(lock) {
             val position = clock.estimatedPositionMs()
@@ -280,36 +310,67 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
                 submitChunk()
                 clearChunk()
             }
-            if (sampleCount == 0) {
-                videoId = id
-                chunkStartMs = position
-                chunkSpeed = clock.speed
-                samples = FloatArray(sampleRateHz * CHUNK_SECONDS)
-            }
+
             var offset = 0
-            while (offset < mono.size) {
-                val copy = min(mono.size - offset, samples.size - sampleCount)
-                mono.copyInto(samples, sampleCount, offset, offset + copy)
+            while (offset < decodedFrames) {
+                if (sampleCount == 0) {
+                    videoId = id
+                    chunkStartMs = position +
+                        (offset * 1000.0 / sampleRateHz * clock.speed).toLong()
+                    chunkSpeed = clock.speed
+                    ensureSampleBuffer()
+                }
+
+                val available = samples.size - sampleCount
+                if (available <= 0) {
+                    // Defensive recovery: never let a full/empty buffer stall the audio callback.
+                    submitChunk()
+                    clearChunk()
+                    ensureSampleBuffer()
+                    continue
+                }
+
+                val copy = min(decodedFrames - offset, available)
+                monoScratch.copyInto(samples, sampleCount, offset, offset + copy)
                 sampleCount += copy
                 offset += copy
+
                 if (sampleCount == samples.size) {
                     submitChunk()
                     clearChunk()
+                    // A single input buffer can straddle a 15-second boundary. The next
+                    // iteration acquires a fresh buffer and consumes the remaining samples.
                 }
             }
         }
     }
 
+    private fun ensureSampleBuffer() {
+        val required = sampleRateHz * CHUNK_SECONDS
+        if (samples.size != required) {
+            AudioChunkBufferPool.recycle(samples)
+            samples = AudioChunkBufferPool.acquire(required)
+        }
+    }
+
     private fun submitChunk() {
         val id = videoId ?: return
-        if (sampleCount < sampleRateHz * MIN_CHUNK_SECONDS) return
-        LocalAudioAi.submit(
-            videoId = id,
-            startMs = chunkStartMs,
-            durationMs = (sampleCount * 1000.0 / sampleRateHz).toLong(),
-            samples = samples.copyOf(sampleCount),
-            sampleRate = sampleRateHz,
-        )
+        val count = sampleCount
+        if (count < sampleRateHz * MIN_CHUNK_SECONDS) return
+
+        // Ownership transfers to the inference worker only when it accepts the chunk.
+        // The playback callback never copies a multi-megabyte audio window.
+        if (LocalAudioAi.submit(
+                videoId = id,
+                startMs = chunkStartMs,
+                durationMs = (count * 1000.0 / sampleRateHz).toLong(),
+                samples = samples,
+                sampleCount = count,
+                sampleRate = sampleRateHz,
+            )
+        ) {
+            samples = FloatArray(0)
+        }
     }
 
     private fun clearChunk() {
@@ -317,7 +378,7 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
         chunkStartMs = 0L
         chunkSpeed = 1f
         sampleCount = 0
-        samples = FloatArray(0)
+        // Keep the active backing array for reuse unless ownership was transferred.
     }
 
     private companion object {
@@ -326,6 +387,23 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
     }
 }
 
+/** One reusable PCM window. The inference worker returns it after decoding. */
+private object AudioChunkBufferPool {
+    private val reusable = AtomicReference<FloatArray?>(null)
+
+    fun acquire(size: Int): FloatArray {
+        val cached = reusable.getAndSet(null)
+        return if (cached?.size == size) cached else FloatArray(size)
+    }
+
+    fun recycle(buffer: FloatArray) {
+        if (buffer.isNotEmpty()) reusable.compareAndSet(null, buffer)
+    }
+
+    fun clear() {
+        reusable.set(null)
+    }
+}
 private data class TimedAudioTranscription(
     val languageTag: String,
     val cues: List<CaptionCue>,
@@ -342,19 +420,23 @@ object LocalAudioAi {
         startMs: Long,
         durationMs: Long,
         samples: FloatArray,
+        sampleCount: Int,
         sampleRate: Int,
-    ) {
-        if (!WhisperTinyModelManager.installed || !MediaFeatureSettings.audioAnalysisCaptureEnabled) return
-        // Never queue multiple model runs: on a slower phone, dropping a chunk is safer
-        // than retaining seconds of decoded audio and building an unbounded backlog.
+    ): Boolean {
+        if (!WhisperTinyModelManager.installed || !MediaFeatureSettings.audioAnalysisCaptureEnabled) return false
+        if (sampleCount <= 0 || sampleCount > samples.size) return false
+        // At most one model run can own a PCM window; a busy recognizer drops rather than queues.
         if (!inferenceRunning.compareAndSet(false, true)) {
             android.util.Log.d("YunoAudioAI", "Whisper busy; dropping one audio chunk")
-            return
+            return false
         }
+
         scope.launch {
             try {
+                // Partial windows are compacted here, off the audio callback thread.
+                val input = if (sampleCount == samples.size) samples else samples.copyOf(sampleCount)
                 val transcription = runCatching {
-                    transcribe(samples, sampleRate, startMs, durationMs)
+                    transcribe(input, sampleRate, startMs, durationMs)
                 }.onFailure { android.util.Log.w("YunoAudioAI", "Whisper transcription failed", it) }
                     .getOrNull() ?: return@launch
                 if (transcription.cues.isEmpty()) return@launch
@@ -370,7 +452,22 @@ object LocalAudioAi {
                     )
                 }
             } finally {
+                AudioChunkBufferPool.recycle(samples)
                 inferenceRunning.set(false)
+            }
+        }
+        return true
+    }
+
+    /** Drop the native model under memory pressure; it will be loaded lazily on the next opt-in run. */
+    fun trimMemory() {
+        scope.launch {
+            synchronized(this@LocalAudioAi) {
+                if (!inferenceRunning.get()) {
+                    recognizer?.release()
+                    recognizer = null
+                }
+                AudioChunkBufferPool.clear()
             }
         }
     }
@@ -393,28 +490,31 @@ object LocalAudioAi {
     }
 
     private suspend fun getRecognizer(): OfflineRecognizer = withContext(Dispatchers.IO) {
-        recognizer?.let { return@withContext it }
+        // The same monitor protects explicit native release during onTrimMemory().
         synchronized(this@LocalAudioAi) {
-            recognizer?.let { return@synchronized it }
-            val dir = WhisperTinyModelManager.modelFile("tiny-encoder.int8.onnx")?.parentFile
-                ?: error("Whisper model directory is missing")
-            require(WhisperTinyModelManager.installed) { "Download the Whisper model first" }
-            val modelConfig = OfflineModelConfig(
-                whisper = OfflineWhisperModelConfig(
-                    encoder = File(dir, "tiny-encoder.int8.onnx").absolutePath,
-                    decoder = File(dir, "tiny-decoder.int8.onnx").absolutePath,
-                    language = "auto",
-                    task = "transcribe",
-                    enableTokenTimestamps = true,
-                    enableSegmentTimestamps = true,
-                ),
-                tokens = File(dir, "tiny-tokens.txt").absolutePath,
-                numThreads = minOf(3, Runtime.getRuntime().availableProcessors().coerceAtLeast(1)),
-                debug = false,
-                provider = "cpu",
-                modelType = "whisper",
-            )
-            OfflineRecognizer(config = OfflineRecognizerConfig(modelConfig = modelConfig)).also { recognizer = it }
+            recognizer ?: run {
+                val dir = WhisperTinyModelManager.modelFile("tiny-encoder.int8.onnx")?.parentFile
+                    ?: error("Whisper model directory is missing")
+                require(WhisperTinyModelManager.installed) { "Download the Whisper model first" }
+                val modelConfig = OfflineModelConfig(
+                    whisper = OfflineWhisperModelConfig(
+                        encoder = File(dir, "tiny-encoder.int8.onnx").absolutePath,
+                        decoder = File(dir, "tiny-decoder.int8.onnx").absolutePath,
+                        language = "auto",
+                        task = "transcribe",
+                        enableTokenTimestamps = true,
+                        enableSegmentTimestamps = true,
+                    ),
+                    tokens = File(dir, "tiny-tokens.txt").absolutePath,
+                    // Keep Whisper from occupying too many CPU cores alongside Media3 playback.
+                    numThreads = minOf(2, Runtime.getRuntime().availableProcessors().coerceAtLeast(1)),
+                    debug = false,
+                    provider = "cpu",
+                    modelType = "whisper",
+                )
+                OfflineRecognizer(config = OfflineRecognizerConfig(modelConfig = modelConfig))
+                    .also { recognizer = it }
+            }
         }
     }
 
