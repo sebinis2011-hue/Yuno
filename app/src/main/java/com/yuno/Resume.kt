@@ -2,6 +2,7 @@ package com.yuno
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -76,7 +77,7 @@ object ResumeStore {
  * Newest first; rewatching moves a video to the front. Written from [PlayerState].
  */
 object WatchHistory {
-    private const val MAX = 100
+    private const val MAX = 1_000
     private const val KEY = "items"
 
     private var prefs: SharedPreferences? = null
@@ -98,6 +99,74 @@ object WatchHistory {
         videos = next
         persist(next)
     }
+
+    /**
+     * Imports a Google Takeout watch-history.json export.
+     *
+     * Older entries are appended after Yuno's existing recent history, so importing an old
+     * account never pushes videos watched recently with the current account out of the list.
+     * The JSON is parsed locally; it is never uploaded.
+     *
+     * @return number of previously unseen video IDs added.
+     */
+    fun importTakeoutJson(json: String): Int {
+        val array = try {
+            JSONArray(json)
+        } catch (e: JSONException) {
+            throw IllegalArgumentException("The selected file is not a Google Takeout watch-history JSON", e)
+        }
+
+        val imported = (0 until array.length()).mapNotNull { index ->
+            val entry = array.optJSONObject(index) ?: return@mapNotNull null
+            val url = entry.optString("titleUrl").ifBlank { return@mapNotNull null }
+            val videoId = takeoutVideoId(url) ?: return@mapNotNull null
+            val rawTitle = entry.optString("title").trim()
+            val title = rawTitle.removePrefix("Watched ").removePrefix("Visto ").ifBlank { "YouTube video" }
+            val subtitle = entry.optJSONArray("subtitles")?.optJSONObject(0)
+            val channel = subtitle?.optString("name")?.trim().orEmpty()
+            val channelUrl = subtitle?.optString("url")?.takeIf { it.startsWith("http") }
+
+            val watchedAt = runCatching {
+                java.time.Instant.parse(entry.optString("time")).toEpochMilli()
+            }.getOrDefault(0L)
+
+            watchedAt to VideoItem(
+                id = videoId,
+                title = title,
+                channel = channel,
+                channelUrl = channelUrl,
+                thumbnail = null,
+                avatar = null,
+                durationSec = 0L,
+                views = -1L,
+                uploaded = null,
+            )
+        }.sortedByDescending { it.first }
+
+        val existingIds = videos.mapTo(HashSet()) { it.id }
+        val known = existingIds.toMutableSet()
+        val additions = imported.map { it.second }.filter { known.add(it.id) }
+        if (additions.isEmpty()) return 0
+
+        val merged = (videos + additions).take(MAX)
+        val addedCount = merged.count { it.id !in existingIds }
+        if (addedCount == 0) return 0
+        videos = merged
+        persist(merged)
+        return addedCount
+    }
+
+    private fun takeoutVideoId(rawUrl: String): String? = runCatching {
+        val uri = Uri.parse(rawUrl)
+        val candidate = when {
+            uri.host.equals("youtu.be", ignoreCase = true) -> uri.pathSegments.firstOrNull()
+            uri.path?.startsWith("/shorts/") == true -> uri.pathSegments.getOrNull(1)
+            uri.path?.startsWith("/embed/") == true -> uri.pathSegments.getOrNull(1)
+            uri.path?.startsWith("/live/") == true -> uri.pathSegments.getOrNull(1)
+            else -> uri.getQueryParameter("v")
+        }
+        candidate?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{11}")) }
+    }.getOrNull()
 
     private fun load(p: SharedPreferences): List<VideoItem> {
         val raw = p.getString(KEY, null) ?: return emptyList()
