@@ -108,6 +108,7 @@ class PlaybackService : MediaSessionService() {
             .setSeekBackIncrementMs(SeekStep.ms)
             .setSeekForwardIncrementMs(SeekStep.ms)
             .build()
+        audioAnalysisClockUpdater = AudioAnalysisClockUpdater(player).also(player::addListener)
         // Apply the persisted repeat mode in the service so it also works in background playback.
         player.repeatMode = if (RepeatPlayback.enabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         val openApp = PendingIntent.getActivity(
@@ -148,10 +149,13 @@ class PlaybackService : MediaSessionService() {
 
     private var resumeSaver: ResumeSaver? = null
     private var watchTime: WatchTimeReporter? = null
+    private var audioAnalysisClockUpdater: AudioAnalysisClockUpdater? = null
 
     override fun onDestroy() {
         resumeSaver?.saveNow()
         watchTime?.finish()
+        audioAnalysisClockUpdater?.release()
+        audioAnalysisClockUpdater = null
         session?.run {
             player.release()
             release()
@@ -311,7 +315,7 @@ private class WatchTimeReporter(private val player: ExoPlayer) : Player.Listener
         if (id == videoId) return
         finish()
         videoId = id
-        if (id == null || !Account.signedIn) return
+        if (id == null || !Account.signedIn || !YouTubeHistorySync.enabled) return
         startedAt = android.os.SystemClock.elapsedRealtime()
         if (player.isPlaying) startStretch()
         io.execute {
@@ -322,7 +326,7 @@ private class WatchTimeReporter(private val player: ExoPlayer) : Player.Listener
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
-        if (videoId == null || !Account.signedIn) return
+        if (videoId == null || !Account.signedIn || !YouTubeHistorySync.enabled) return
         if (isPlaying) {
             startStretch()
         } else {
@@ -368,7 +372,13 @@ private class WatchTimeReporter(private val player: ExoPlayer) : Player.Listener
     }
 
     private fun onTick() {
-        if (!player.isPlaying) return
+        if (!player.isPlaying || !Account.signedIn || !YouTubeHistorySync.enabled) {
+            main.removeCallbacks(tick)
+            stretchFrom = null
+            starts.clear()
+            ends.clear()
+            return
+        }
         val now = player.currentPosition
         endStretch(now)
         stretchFrom = now
@@ -378,6 +388,7 @@ private class WatchTimeReporter(private val player: ExoPlayer) : Player.Listener
 
     /** Sends what has been played since the last ping (kept for later until the session exists). */
     private fun send(playing: Boolean, final: Boolean) {
+        if (!YouTubeHistorySync.enabled) { starts.clear(); ends.clear(); return }
         val s = session ?: return
         if (starts.isEmpty() && !final) return
         pings++
@@ -510,7 +521,7 @@ private class SponsorSkipper(private val player: ExoPlayer) : Player.Listener {
 
     private fun skip(videoId: String, segment: SponsorBlock.Segment) {
         // Settings are read at the moment of the skip, so changing them applies immediately.
-        if (!SponsorBlock.enabled || segment.action != SponsorBlock.Action.Auto) return
+        if (!SponsorBlock.enabled || !MediaFeatureSettings.communitySponsorSegmentsEnabled || segment.action != SponsorBlock.Action.Auto) return
         if (player.currentMediaItem?.mediaId != videoId) return
         if (player.currentPosition > segment.endMs - 500) return
         Log.i("Yuno", "SponsorBlock: skipping ${segment.category.key} ${segment.startMs}-${segment.endMs} in $videoId")
