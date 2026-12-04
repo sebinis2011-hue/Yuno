@@ -68,7 +68,9 @@ class YunoApplication : Application(), ImageLoaderFactory {
         super.onTrimMemory(level)
         val uiHidden = level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
         val backgroundPressure = level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
-        if ((uiHidden && !MediaFeatureSettings.audioAnalysisCaptureEnabled) || backgroundPressure) {
+        if (backgroundPressure) {
+            LocalAudioAi.trimMemory(suspendCapture = true)
+        } else if (uiHidden && !MediaFeatureSettings.audioAnalysisCaptureEnabled) {
             LocalAudioAi.trimMemory()
         }
         if (uiHidden || backgroundPressure) {
@@ -78,7 +80,7 @@ class YunoApplication : Application(), ImageLoaderFactory {
 
     override fun onLowMemory() {
         super.onLowMemory()
-        LocalAudioAi.trimMemory()
+        LocalAudioAi.trimMemory(suspendCapture = true)
         LocalVideoSponsorOcr.trimMemory()
     }
 
