@@ -94,6 +94,31 @@ class MediaFeaturesTest {
         assertFalse(draft.any { it.sound })
     }
     @Test
+    fun pcmDecoderWritesIntoReusableBufferWithoutChangingInputPosition() {
+        val buffer = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+        buffer.putShort(16_384.toShort())
+        buffer.putShort(16_384.toShort())
+        buffer.putShort((-16_384).toShort())
+        buffer.putShort(16_384.toShort())
+        buffer.flip()
+        val originalPosition = buffer.position()
+        val output = FloatArray(4) { -1f }
+
+        val frames = PcmAudioDecoder.decodeInto(
+            buffer,
+            2,
+            androidx.media3.common.C.ENCODING_PCM_16BIT,
+            output,
+        )
+
+        assertEquals(2, frames)
+        assertEquals(originalPosition, buffer.position())
+        assertEquals(0.5f, output[0], 0.0001f)
+        assertEquals(0f, output[1], 0.0001f)
+        assertEquals(-1f, output[2], 0.0001f)
+    }
+
+    @Test
     fun pcm16StereoIsDownmixedToMonoWithoutChangingSamples() {
         val buffer = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
         buffer.putShort(16_384.toShort())
