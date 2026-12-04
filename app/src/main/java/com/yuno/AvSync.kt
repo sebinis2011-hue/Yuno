@@ -9,6 +9,9 @@ import androidx.annotation.OptIn
 import androidx.annotation.RequiresApi
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.audio.TeeAudioProcessor
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
@@ -125,6 +128,18 @@ object AvSync {
 /** The default renderers, with the video one replaced by [SyncedVideoRenderer]. */
 @OptIn(UnstableApi::class)
 class SyncedRenderersFactory(context: Context) : DefaultRenderersFactory(context) {
+    private val audioAnalysisTap = LocalAudioAnalysisTap()
+
+    override fun buildAudioSink(
+        context: Context,
+        enableFloatOutput: Boolean,
+        enableAudioOutputPlaybackParams: Boolean,
+    ): AudioSink? = DefaultAudioSink.Builder(context)
+        .setEnableFloatOutput(enableFloatOutput)
+        .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+        .setAudioProcessors(arrayOf(TeeAudioProcessor(audioAnalysisTap)))
+        .build()
+
     override fun buildVideoRenderers(
         context: Context,
         extensionRendererMode: Int,
