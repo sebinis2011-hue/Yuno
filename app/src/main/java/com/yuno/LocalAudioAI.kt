@@ -266,9 +266,10 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
     private var chunkStartMs = 0L
     private var chunkSpeed = 1f
     private var sampleCount = 0
-    private var samples = FloatArray(0)
+    private val emptyBuffer = FloatArray(0)
+    private var samples = emptyBuffer
     // Reused for every AudioBufferSink callback instead of allocating one FloatArray per buffer.
-    private var monoScratch = FloatArray(0)
+    private var monoScratch = emptyBuffer
 
     override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) {
         synchronized(lock) {
@@ -288,8 +289,8 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
                 clearChunk()
                 // Capture is disabled: drop these large working arrays instead of returning
                 // them to the reuse pool, otherwise the optional feature retains PCM memory.
-                samples = FloatArray(0)
-                monoScratch = FloatArray(0)
+                samples = emptyBuffer
+                monoScratch = emptyBuffer
             }
             return
         }
