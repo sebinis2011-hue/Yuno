@@ -468,11 +468,10 @@ private class MemoryBudgetLoadControl(
     ) = inner.shouldContinuePreloading(playerId, timeline, mediaPeriodId, bufferedDurationUs)
 
     override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {
-        // Keep 15 seconds of minimum forward buffer, including at playback speeds above 1x.
-        val minAheadUs = (MIN_AHEAD_MS * 1_000L * maxOf(1f, parameters.playbackSpeed)).toLong()
-        if (parameters.bufferedDurationUs < minAheadUs) return true
-        if (parameters.bufferedDurationUs >= MAX_BUFFER_MS * 1_000L) return false
-        return inner.getAllocator(parameters.playerId).totalBytesAllocated < budgetBytes
+        // Let Media3 enforce both the time and allocator limits. Forcing the minimum time
+        // buffer here would override its size guard and could exceed the memory budget on
+        // high-bitrate streams before 15 seconds have been buffered.
+        return inner.shouldContinueLoading(parameters)
     }
 
     companion object {
