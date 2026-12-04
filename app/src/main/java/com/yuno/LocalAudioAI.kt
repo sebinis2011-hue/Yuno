@@ -375,7 +375,7 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
                 sampleRate = sampleRateHz,
             )
         ) {
-            samples = FloatArray(0)
+            samples = emptyBuffer
         }
     }
 
