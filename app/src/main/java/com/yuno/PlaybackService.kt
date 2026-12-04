@@ -153,7 +153,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         resumeSaver?.saveNow()
-        watchTime?.finish()
+        watchTime?.release()
+        watchTime = null
         audioAnalysisClockUpdater?.release()
         audioAnalysisClockUpdater = null
         session?.run {
@@ -340,6 +341,12 @@ private class WatchTimeReporter(private val player: ExoPlayer) : Player.Listener
         endStretch(oldPosition.positionMs)
         // A seek within the video starts a new stretch; moving to another video waits for it.
         if (oldPosition.mediaItemIndex == newPosition.mediaItemIndex && player.isPlaying) stretchFrom = newPosition.positionMs
+    }
+
+    /** Flushes the final ping and stops the service-owned executor on teardown. */
+    fun release() {
+        finish()
+        io.shutdown()
     }
 
     /** The video is over for this session (moved on, closed, service ending): last ping. */
