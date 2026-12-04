@@ -286,8 +286,10 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
         ) {
             synchronized(lock) {
                 clearChunk()
-                AudioChunkBufferPool.recycle(samples)
+                // Capture is disabled: drop these large working arrays instead of returning
+                // them to the reuse pool, otherwise the optional feature retains PCM memory.
                 samples = FloatArray(0)
+                monoScratch = FloatArray(0)
             }
             return
         }
