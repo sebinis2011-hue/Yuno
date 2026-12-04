@@ -532,7 +532,7 @@ private class SponsorSkipper(private val player: ExoPlayer) : Player.Listener {
                 if (released) return@execute
                 main.post {
                     if (released) return@post
-                    SponsorBlock.forUi[id] = segments
+                    SponsorBlock.setCommunitySegments(id, segments)
                     // Still the same item? (The user may have moved on during the lookup.)
                     if (player.currentMediaItem?.mediaId != id) return@post
                     val index = player.currentMediaItemIndex
