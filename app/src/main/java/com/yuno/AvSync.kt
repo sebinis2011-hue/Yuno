@@ -54,6 +54,7 @@ object AvSync {
     // UI thread only from here.
 
     private val samples = LongArray(WINDOW)
+    private val sortedSamples = LongArray(WINDOW)
     private var sampleCount = 0
     private var nextSample = 0
     private var lastSampledNs = 0L
@@ -103,7 +104,9 @@ object AvSync {
         nextSample = (nextSample + 1) % WINDOW
         if (sampleCount < WINDOW) sampleCount++
         if (sampleCount < MIN_SAMPLES) return
-        val median = samples.copyOf(sampleCount).apply { sort() }[sampleCount / 2]
+        for (index in 0 until sampleCount) sortedSamples[index] = samples[index]
+        sortedSamples.sort(0, sampleCount)
+        val median = sortedSamples[sampleCount / 2]
         val next = median.coerceIn(-MAX_OFFSET_US, MAX_OFFSET_US)
         if (abs(next - offsetUs) >= HYSTERESIS_US) {
             Log.i(
