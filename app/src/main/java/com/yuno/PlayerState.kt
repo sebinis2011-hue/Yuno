@@ -178,6 +178,7 @@ class PlayerState(private val scope: CoroutineScope) {
 
     /** The open video's captions (Captions.kt). */
     val captions = CaptionsState(scope) { controller?.currentPosition ?: positionMs }
+    val lyrics = LyricsState(scope)
 
     // ── Signed-in account state for the open video (full sync) ──
     /** Like/subscribe state from the account; null while loading or signed out. */
@@ -316,6 +317,7 @@ class PlayerState(private val scope: CoroutineScope) {
         comments.clearFor(item.id)
         liveChat.stop()
         captions.clear()
+        lyrics.load(item.id)
         accountState = null
         inWatchLater = false
         // Local Library history (guest + signed-in backup); YouTube's own history still needs sign-in.
@@ -336,6 +338,16 @@ class PlayerState(private val scope: CoroutineScope) {
                     originalDetailsItem = d.item
                     loadDeArrow(d.item)
                     captions.useTracks(d.captions)
+                    // Local, transcript-based sponsor suggestions never call external APIs or auto-skip.
+                    if (MediaFeatureSettings.localSponsorDetectionEnabled) {
+                        scope.launch {
+                            val track = d.captions.firstOrNull { it.auto } ?: d.captions.firstOrNull()
+                            val cues = track?.let { runCatching { CaptionFiles.load(it) }.getOrNull() }.orEmpty()
+                            if (current?.id == item.id && MediaFeatureSettings.localSponsorDetectionEnabled) {
+                                SponsorBlock.addLocalSuggestions(item.id, LocalSponsorDetector.detect(cues))
+                            }
+                        }
+                    }
                     // The player takes the video's shape before its first frame arrives.
                     if (!aspectFromFrames) d.aspect?.let { videoAspect = it }
                     // Comments wait for the stream data: their request duplicates the video
@@ -980,6 +992,7 @@ class PlayerState(private val scope: CoroutineScope) {
         blankUntilFrame = false
         coverWithPoster = false
         captions.clear()
+        lyrics.clear()
     }
 
     /**
@@ -1199,9 +1212,9 @@ fun rememberPlayerState(): PlayerState {
     return state
 }
 
-enum class PlayerSheet { Quality, Speed, Chapters, Comments, LiveChat, Queue, Captions, Transcript }
+enum class PlayerSheet { Quality, Speed, Chapters, Comments, LiveChat, Queue, Captions, Transcript, Lyrics }
 
-val PlayerSheet?.isPanel: Boolean get() = this == PlayerSheet.Comments || this == PlayerSheet.LiveChat || this == PlayerSheet.Transcript
+val PlayerSheet?.isPanel: Boolean get() = this == PlayerSheet.Comments || this == PlayerSheet.LiveChat || this == PlayerSheet.Transcript || this == PlayerSheet.Lyrics
 
 private const val TAG = "Yuno"
 /** The video track drops in the background only after this long; quick app switches keep video loaded. */
