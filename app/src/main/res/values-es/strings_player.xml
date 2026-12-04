@@ -93,4 +93,19 @@
     <string name="player_not_interested_done">Entendido. Verás menos vídeos como este</string>
     <string name="player_channel_not_recommended">Este canal ya no se te recomendará</string>
     <string name="player_feedback_failed">No se pudo enviar a YouTube. Inténtalo de nuevo</string>
+
+    <string name="video_lyrics">Letras</string>
+    <string name="lyrics_title">Letras</string>
+    <string name="lyrics_close">Cerrar letras</string>
+    <string name="lyrics_import">Importar LRC</string>
+    <string name="lyrics_empty">No hay letras locales guardadas para este vídeo.</string>
+    <string name="lyrics_import_hint">Selecciona un archivo .lrc del dispositivo. Se conservará localmente y se asociará a este vídeo.</string>
+    <string name="lyrics_import_error">No se pudieron importar las letras. Selecciona un archivo .lrc sincronizado válido.</string>
+    <string name="lyrics_source_language">Etiqueta del idioma original</string>
+    <string name="lyrics_target_language">Etiqueta del idioma de destino</string>
+    <string name="lyrics_translate">Traducir</string>
+    <string name="lyrics_original">Original</string>
+    <string name="lyrics_delete">Eliminar</string>
+    <string name="lyrics_from_captions">Crear borrador desde los subtítulos actuales</string>
+
 </resources>
