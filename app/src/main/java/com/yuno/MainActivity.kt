@@ -312,7 +312,10 @@ fun YunoApp() {
                 androidx.lifecycle.Lifecycle.Event.ON_STOP -> if (!host.isChangingConfigurations) {
                     player.setBackground(true); shorts.setForeground(false)
                 }
-                androidx.lifecycle.Lifecycle.Event.ON_START -> { player.setBackground(false); shorts.setForeground(true) }
+                androidx.lifecycle.Lifecycle.Event.ON_START -> {
+                    LocalAudioAi.resumeAfterMemoryPressure()
+                    player.setBackground(false); shorts.setForeground(true)
+                }
                 else -> Unit
             }
         }
