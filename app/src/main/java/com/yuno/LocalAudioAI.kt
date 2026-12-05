@@ -2,6 +2,7 @@ package com.yuno
 
 import android.content.Context
 import android.os.Handler
+import android.os.Debug
 import android.os.Looper
 import android.os.SystemClock
 import android.view.TextureView
@@ -564,7 +565,7 @@ object LocalAudioAi {
             return false
         }
 
-        CrashLog.record("whisper", "inference-queued", "samples=$sampleCount rate=$sampleRate durationMs=$durationMs heapUsedMb=${(Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / (1024 * 1024)}")
+        CrashLog.record("whisper", "inference-queued", "samples=$sampleCount rate=$sampleRate durationMs=$durationMs heapUsedMb=${(Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / (1024 * 1024)} nativeHeapMb=${Debug.getNativeHeapAllocatedSize() / (1024 * 1024)}")
         scope.launch {
             CrashLog.record("whisper", "inference-started", "samples=$sampleCount rate=$sampleRate durationMs=$durationMs")
             try {
