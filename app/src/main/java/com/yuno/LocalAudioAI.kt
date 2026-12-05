@@ -325,8 +325,8 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
         val byteCount = buffer.remaining()
         if (rate <= 0 || channels <= 0 || byteCount <= 0) return
         if (byteCount > MAX_PACKET_BYTES) {
-            queue.clear()
             generation.incrementAndGet()
+            queue.clear()
             pendingDiscontinuity.set(true)
             return
         }
@@ -344,9 +344,9 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
         )
 
         if (!queue.offer(packet)) {
-            // Bound memory and latency. Drop stale queued PCM, then start a fresh timeline.
-            queue.clear()
+            // Invalidate in-flight packets before clearing the queue, then start a fresh timeline.
             val nextGeneration = generation.incrementAndGet()
+            queue.clear()
             pendingDiscontinuity.set(true)
             val newest = packet.copy(generation = nextGeneration)
             if (!queue.offer(newest)) {
