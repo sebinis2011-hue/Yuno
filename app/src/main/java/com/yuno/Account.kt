@@ -1188,9 +1188,17 @@ object InnerTube {
     }
 
     private fun ping(base: String, query: String) {
+        // The player response marks its tracking URLs with USER_AUTH and VISITOR_ID.
+        // Sending only the cookie is insufficient: YouTube's stats endpoints also
+        // expect the same SAPISIDHASH authorization and visitor identity as InnerTube.
+        val auth = Account.authorization() ?: throw NotSignedInException()
         val request = Request.Builder().url(base + (if ('?' in base) "&" else "?") + query)
             .header("User-Agent", Net.USER_AGENT)
             .header("Cookie", Account.cookieHeader())
+            .header("Authorization", auth)
+            .header("X-Goog-AuthUser", "0")
+            .apply { Account.visitorData()?.let { header("X-Goog-Visitor-Id", it) } }
+            .header("Origin", Account.ORIGIN)
             .header("Referer", Account.ORIGIN + "/")
             .build()
         Net.client.newCall(request).execute().use { r ->
