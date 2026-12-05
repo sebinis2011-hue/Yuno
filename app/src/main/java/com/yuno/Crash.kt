@@ -15,6 +15,8 @@ import java.io.StringWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.ArrayDeque
+import java.util.concurrent.Executors
 import kotlin.system.exitProcess
 
 /**
@@ -30,6 +32,13 @@ object CrashLog {
     private const val Kept = 3
     private const val Exits = 6
     private const val MaxTrace = 12_000
+    private const val MaxEvents = 100
+    private const val MaxEventFileBytes = 48 * 1024
+    private val eventLock = Any()
+    private val recentEvents = ArrayDeque<String>()
+    private val eventWriter = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "Yuno-CrashLog").apply { isDaemon = true }
+    }
     private lateinit var dir: File
     private lateinit var prefs: android.content.SharedPreferences
 
@@ -54,6 +63,53 @@ object CrashLog {
         }
     }
 
+    /**
+     * Low-volume diagnostic breadcrumb. Events are bounded in memory and persisted
+     * asynchronously so playback is never blocked on disk I/O. Never include video IDs,
+     * URLs, transcripts, account data or other watched-content data.
+     */
+    fun record(component: String, event: String, details: String = "") {
+        val line = "${stamp(System.currentTimeMillis())} [${component.take(24)}] ${event.take(64)}" +
+            details.takeIf { it.isNotBlank() }?.let { " · " + it.replace(Regex("[\\r\\n]+"), " ").take(240) }.orEmpty()
+        synchronized(eventLock) {
+            recentEvents.addLast(line)
+            while (recentEvents.size > MaxEvents) recentEvents.removeFirst()
+        }
+        runCatching {
+            eventWriter.execute {
+                runCatching {
+                    dir.mkdirs()
+                    val file = File(dir, "audio-events.log")
+                    if (file.length() > MaxEventFileBytes) {
+                        val tail = file.readLines().takeLast(MaxEvents / 2)
+                        file.writeText(tail.joinToString(separator = "\n", postfix = if (tail.isEmpty()) "" else "\n"))
+                    }
+                    file.appendText(line + "\n")
+                }
+            }
+        }
+    }
+
+    private fun eventSnapshot(): List<String> = synchronized(eventLock) { recentEvents.toList() }
+
+    private fun appendAudioDiagnostics(context: Context, destination: StringBuilder) {
+        destination.appendLine("## Local audio diagnostics")
+        val eventFile = File(dir, "audio-events.log")
+        val persisted = runCatching { eventFile.readLines().takeLast(MaxEvents) }.getOrDefault(emptyList())
+        val events = persisted.ifEmpty { eventSnapshot() }
+        if (events.isEmpty()) destination.appendLine("No local audio diagnostic events recorded.")
+        else {
+            destination.appendLine("Recent events (no video IDs, transcripts or account data):")
+            destination.appendLine("```text")
+            events.forEach(destination::appendLine)
+            destination.appendLine("```")
+        }
+        val rt = Runtime.getRuntime()
+        val am = context.getSystemService(ActivityManager::class.java)
+        val ram = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+        destination.appendLine("Heap now: ${mb(rt.totalMemory() - rt.freeMemory())}/${mb(rt.maxMemory())} MB; device free: ${mb(ram.availMem)} MB")
+        destination.appendLine()
+    }
     fun markShared() {
         sharedAt = System.currentTimeMillis()
         prefs.edit().putLong(KEY_SHARED, sharedAt).apply()
@@ -74,6 +130,11 @@ object CrashLog {
             appendLine("```")
             appendLine(trace.take(MaxTrace).trimEnd())
             appendLine("```")
+            appendLine()
+            appendLine("## Recent diagnostic events")
+            appendLine("```text")
+            eventSnapshot().forEach(::appendLine)
+            appendLine("```")
         })
         files().drop(Kept).forEach { it.delete() }
     }
@@ -88,6 +149,7 @@ object CrashLog {
         appendLine("Memory: app heap ${am.largeMemoryClass} MB (large) / ${am.memoryClass} MB, phone ${mb(ram.totalMem)} MB, ${mb(ram.availMem)} MB free now")
         appendLine("Settings: Shorts ${onOff(ShortsSetting.enabled)}, controls ${if (PlayerControls.inBar) "in the bar" else "on the video"}, signed in ${onOff(Account.signedIn)}")
         appendLine()
+        appendAudioDiagnostics(context, this)
         appendLine("## Crashes")
         val saved = files()
         if (saved.isEmpty()) appendLine("None saved. (A native crash, low memory or the system closing Yuno leaves no trace here, only in the list below.)")
