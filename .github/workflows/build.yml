@@ -6,10 +6,12 @@ on:
       - main
       - feat/repeat-ryd-dearrow
       - feat/local-media-features
+      - diagnostics/local-audio-whisper-report
   pull_request:
     branches:
       - main
       - feat/repeat-ryd-dearrow
+      - integration/main-sync-repeat-ryd-dearrow
   workflow_dispatch:
 
 permissions:

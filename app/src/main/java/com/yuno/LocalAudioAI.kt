@@ -2,6 +2,7 @@ package com.yuno
 
 import android.content.Context
 import android.os.Handler
+import android.os.Debug
 import android.os.Looper
 import android.os.SystemClock
 import android.view.TextureView
@@ -276,6 +277,7 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
     private val queue = ArrayBlockingQueue<AudioPcmPacket>(MAX_QUEUED_PACKETS)
     private val generation = AtomicLong(0L)
     private val pendingDiscontinuity = AtomicBoolean(false)
+    private val captureWasActive = AtomicBoolean(false)
 
     @Volatile private var sampleRateHz = 0
     @Volatile private var channelCount = 0
@@ -299,9 +301,11 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
 
     override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) {
         if (released) return
+        val changed = this.sampleRateHz != sampleRateHz || this.channelCount != channelCount || this.encoding != encoding
         this.sampleRateHz = sampleRateHz
         this.channelCount = channelCount
         this.encoding = encoding
+        if (changed) CrashLog.record("audio", "pcm-format", "rate=$sampleRateHz channels=$channelCount encoding=$encoding")
         generation.incrementAndGet()
         queue.clear()
         pendingDiscontinuity.set(true)
@@ -313,12 +317,14 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
             !MediaFeatureSettings.audioAnalysisCaptureEnabled ||
             LocalAudioAi.captureSuspendedForMemoryPressure
         ) {
+            if (captureWasActive.getAndSet(false)) CrashLog.record("audio", "capture-paused", "model=${WhisperTinyModelManager.installed} enabled=${MediaFeatureSettings.audioAnalysisCaptureEnabled} memoryPressure=${LocalAudioAi.captureSuspendedForMemoryPressure}")
             generation.incrementAndGet()
             queue.clear()
             pendingDiscontinuity.set(true)
             return
         }
 
+        if (captureWasActive.compareAndSet(false, true)) CrashLog.record("audio", "capture-started", "model installed; local analysis enabled")
         val rate = sampleRateHz
         val channels = channelCount
         val pcmEncoding = encoding
@@ -344,6 +350,7 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
         )
 
         if (!queue.offer(packet)) {
+            CrashLog.record("audio", "pcm-queue-overflow", "queued=${queue.size} packetBytes=$byteCount rate=$rate channels=$channels")
             // Invalidate in-flight packets before clearing the queue, then start a fresh timeline.
             val nextGeneration = generation.incrementAndGet()
             queue.clear()
@@ -389,6 +396,7 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
             try {
                 processPacket(packet)
             } catch (failure: Exception) {
+                CrashLog.record("audio", "pcm-worker-error", "${failure.javaClass.simpleName}: ${failure.message.orEmpty()}")
                 clearWorkerChunk()
                 android.util.Log.w("YunoAudioAI", "PCM analysis packet failed; capture will continue", failure)
             }
@@ -421,6 +429,7 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
         var offset = 0
         while (offset < decodedFrames) {
             if (sampleCount == 0) {
+                CrashLog.record("audio", "pcm-window-start", "rate=$workerSampleRateHz channels=${packet.channelCount} encoding=${packet.encoding} targetSeconds=$CHUNK_SECONDS")
                 workerVideoId = id
                 chunkStartMs = position +
                     (offset * 1000.0 / workerSampleRateHz * clock.speed).toLong()
@@ -461,7 +470,7 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
         val count = sampleCount
         if (count < workerSampleRateHz * MIN_CHUNK_SECONDS) return
 
-        if (LocalAudioAi.submit(
+        val accepted = LocalAudioAi.submit(
                 videoId = id,
                 startMs = chunkStartMs,
                 durationMs = (count * 1000.0 / workerSampleRateHz).toLong(),
@@ -469,8 +478,11 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
                 sampleCount = count,
                 sampleRate = workerSampleRateHz,
             )
-        ) {
+        if (accepted) {
+            CrashLog.record("audio", "pcm-window-submitted", "samples=$count rate=$workerSampleRateHz durationMs=${(count * 1000.0 / workerSampleRateHz).toLong()}")
             samples = emptyBuffer
+        } else {
+            CrashLog.record("audio", "pcm-window-dropped", "samples=$count rate=$workerSampleRateHz")
         }
     }
 
@@ -482,6 +494,7 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
     }
 
     fun release() {
+        CrashLog.record("audio", "tap-release", "queued=${queue.size}")
         released = true
         generation.incrementAndGet()
         queue.clear()
@@ -547,18 +560,24 @@ object LocalAudioAi {
         if (sampleCount <= 0 || sampleCount > samples.size) return false
         // At most one model run can own a PCM window; a busy recognizer drops rather than queues.
         if (!inferenceRunning.compareAndSet(false, true)) {
+            CrashLog.record("whisper", "busy-drop", "samples=$sampleCount rate=$sampleRate")
             android.util.Log.d("YunoAudioAI", "Whisper busy; dropping one audio chunk")
             return false
         }
 
+        CrashLog.record("whisper", "inference-queued", "samples=$sampleCount rate=$sampleRate durationMs=$durationMs heapUsedMb=${(Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / (1024 * 1024)} nativeHeapMb=${Debug.getNativeHeapAllocatedSize() / (1024 * 1024)}")
         scope.launch {
+            CrashLog.record("whisper", "inference-started", "samples=$sampleCount rate=$sampleRate durationMs=$durationMs")
             try {
                 // Partial windows are compacted here, off the audio callback thread.
                 val input = if (sampleCount == samples.size) samples else samples.copyOf(sampleCount)
                 val transcription = runCatching {
                     transcribe(input, sampleRate, startMs, durationMs)
-                }.onFailure { android.util.Log.w("YunoAudioAI", "Whisper transcription failed", it) }
-                    .getOrNull() ?: return@launch
+                }.onFailure {
+                    CrashLog.record("whisper", "inference-failed", "${it.javaClass.simpleName}: ${it.message.orEmpty()}")
+                    android.util.Log.w("YunoAudioAI", "Whisper transcription failed", it)
+                }.getOrNull() ?: return@launch
+                CrashLog.record("whisper", "inference-complete", "cues=${transcription.cues.size} language=${transcription.languageTag}")
                 if (transcription.cues.isEmpty()) return@launch
                 if (MediaFeatureSettings.localAudioLyricsEnabled) {
                     runCatching {
@@ -566,16 +585,17 @@ object LocalAudioAi {
                     }.onFailure { android.util.Log.w("YunoAudioAI", "Could not save timed lyrics", it) }
                 }
                 if (MediaFeatureSettings.localAudioSponsorDetectionEnabled) {
-                    SponsorBlock.addLocalSuggestions(
-                        videoId,
-                        LocalSponsorDetector.detect(transcription.cues),
-                    )
+                    val suggestions = LocalSponsorDetector.detect(transcription.cues)
+                    CrashLog.record("sponsor", "transcript-scan-complete", "cues=${transcription.cues.size} suggestions=${suggestions.size}")
+                    SponsorBlock.addLocalSuggestions(videoId, suggestions)
                 }
             } finally {
+                CrashLog.record("whisper", "inference-finished", "heapUsedMb=${(Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / (1024 * 1024)}")
                 synchronized(this@LocalAudioAi) {
                     AudioChunkBufferPool.recycle(samples)
                     inferenceRunning.set(false)
                     if (releaseAfterInference) {
+                        CrashLog.record("whisper", "release-after-inference")
                         releaseRecognizerLocked()
                         AudioChunkBufferPool.clear()
                         releaseAfterInference = false
@@ -588,6 +608,7 @@ object LocalAudioAi {
 
     /** Stop local inference while backgrounded under pressure and release the model safely. */
     fun trimMemory(suspendCapture: Boolean = false) {
+        CrashLog.record("whisper", "memory-trim", "suspendCapture=$suspendCapture inferenceRunning=${inferenceRunning.get()}")
         if (suspendCapture) captureSuspendedForMemoryPressure = true
         scope.launch {
             synchronized(this@LocalAudioAi) {
@@ -614,10 +635,14 @@ object LocalAudioAi {
         durationMs: Long,
     ): TimedAudioTranscription = withContext(Dispatchers.Default) {
         val engine = getRecognizer()
+        CrashLog.record("whisper", "stream-created", "rate=$sampleRate samples=${samples.size}")
         val stream = engine.createStream()
         try {
+            CrashLog.record("whisper", "accept-waveform-start", "rate=$sampleRate samples=${samples.size}")
             stream.acceptWaveform(samples, sampleRate)
+            CrashLog.record("whisper", "decode-start", "rate=$sampleRate samples=${samples.size}")
             engine.decode(stream)
+            CrashLog.record("whisper", "decode-complete")
             cuesFromResult(engine.getResult(stream), startMs, durationMs)
         } finally {
             stream.release()
@@ -628,6 +653,7 @@ object LocalAudioAi {
         // The same monitor protects explicit native release during onTrimMemory().
         synchronized(this@LocalAudioAi) {
             recognizer ?: run {
+                CrashLog.record("whisper", "model-init-start", "threads=${minOf(2, Runtime.getRuntime().availableProcessors().coerceAtLeast(1))}")
                 val dir = WhisperTinyModelManager.modelFile("tiny-encoder.int8.onnx")?.parentFile
                     ?: error("Whisper model directory is missing")
                 require(WhisperTinyModelManager.installed) { "Download the Whisper model first" }
@@ -635,7 +661,10 @@ object LocalAudioAi {
                     whisper = OfflineWhisperModelConfig(
                         encoder = File(dir, "tiny-encoder.int8.onnx").absolutePath,
                         decoder = File(dir, "tiny-decoder.int8.onnx").absolutePath,
-                        language = "auto",
+                        // sherpa-onnx uses an empty string for automatic language detection.
+                        // Passing the literal "auto" is treated as an invalid language and
+                        // can terminate the native process with exit(-1) during decode().
+                        language = "",
                         task = "transcribe",
                         enableTokenTimestamps = true,
                         enableSegmentTimestamps = true,
@@ -648,7 +677,10 @@ object LocalAudioAi {
                     modelType = "whisper",
                 )
                 OfflineRecognizer(config = OfflineRecognizerConfig(modelConfig = modelConfig))
-                    .also { recognizer = it }
+                    .also {
+                        recognizer = it
+                        CrashLog.record("whisper", "model-init-complete")
+                    }
             }
         }
     }
