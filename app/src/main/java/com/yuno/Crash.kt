@@ -17,6 +17,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.ArrayDeque
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
 /**
@@ -93,6 +94,7 @@ object CrashLog {
     private fun eventSnapshot(): List<String> = synchronized(eventLock) { recentEvents.toList() }
 
     private fun appendAudioDiagnostics(context: Context, destination: StringBuilder) {
+        runCatching { eventWriter.submit {}.get(750, TimeUnit.MILLISECONDS) }
         destination.appendLine("## Local audio diagnostics")
         val eventFile = File(dir, "audio-events.log")
         val persisted = runCatching { eventFile.readLines().takeLast(MaxEvents) }.getOrDefault(emptyList())
@@ -101,7 +103,7 @@ object CrashLog {
         else {
             destination.appendLine("Recent events (no video IDs, transcripts or account data):")
             destination.appendLine("```text")
-            events.forEach(destination::appendLine)
+            events.forEach { destination.appendLine(it) }
             destination.appendLine("```")
         }
         val rt = Runtime.getRuntime()
@@ -133,7 +135,7 @@ object CrashLog {
             appendLine()
             appendLine("## Recent diagnostic events")
             appendLine("```text")
-            eventSnapshot().forEach(::appendLine)
+            eventSnapshot().forEach { appendLine(it) }
             appendLine("```")
         })
         files().drop(Kept).forEach { it.delete() }
@@ -148,6 +150,7 @@ object CrashLog {
         appendLine("Build: ${Build.DISPLAY}")
         appendLine("Memory: app heap ${am.largeMemoryClass} MB (large) / ${am.memoryClass} MB, phone ${mb(ram.totalMem)} MB, ${mb(ram.availMem)} MB free now")
         appendLine("Settings: Shorts ${onOff(ShortsSetting.enabled)}, controls ${if (PlayerControls.inBar) "in the bar" else "on the video"}, signed in ${onOff(Account.signedIn)}")
+        appendLine("Local audio: model ${onOff(WhisperTinyModelManager.installed)}, capture ${onOff(MediaFeatureSettings.audioAnalysisCaptureEnabled)}, lyrics ${onOff(MediaFeatureSettings.localAudioLyricsEnabled)}, sponsor detection ${onOff(MediaFeatureSettings.localAudioSponsorDetectionEnabled)}")
         appendLine()
         appendAudioDiagnostics(context, this)
         appendLine("## Crashes")
