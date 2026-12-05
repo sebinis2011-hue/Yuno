@@ -133,6 +133,8 @@ object AvSync {
 class SyncedRenderersFactory(context: Context) : DefaultRenderersFactory(context) {
     private val audioAnalysisTap = LocalAudioAnalysisTap()
 
+    fun release() = audioAnalysisTap.release()
+
     override fun buildAudioSink(
         context: Context,
         enableFloatOutput: Boolean,
