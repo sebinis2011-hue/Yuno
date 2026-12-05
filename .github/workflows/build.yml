@@ -6,6 +6,7 @@ on:
       - main
       - feat/repeat-ryd-dearrow
       - feat/local-media-features
+      - diagnostics/local-audio-whisper-report
   pull_request:
     branches:
       - main
