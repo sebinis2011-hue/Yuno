@@ -359,10 +359,25 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
     private fun consumeQueue() {
         while (!released && !Thread.currentThread().isInterrupted) {
             val packet = try {
-                queue.take()
+                queue.poll(250L, TimeUnit.MILLISECONDS)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 return
+            }
+            if (packet == null) {
+                if (pendingDiscontinuity.getAndSet(false)) {
+                    clearWorkerChunk()
+                    if (!WhisperTinyModelManager.installed ||
+                        !MediaFeatureSettings.audioAnalysisCaptureEnabled ||
+                        LocalAudioAi.captureSuspendedForMemoryPressure
+                    ) {
+                        // Disabled capture must not retain the large optional PCM working arrays.
+                        samples = emptyBuffer
+                        monoScratch = emptyBuffer
+                        AudioChunkBufferPool.clear()
+                    }
+                }
+                continue
             }
 
             if (packet.generation != generation.get()) {
