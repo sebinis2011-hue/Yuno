@@ -63,13 +63,15 @@ import java.util.concurrent.Executors
 class PlaybackService : MediaSessionService() {
 
     private var session: MediaSession? = null
+    private var renderersFactory: SyncedRenderersFactory? = null
     private val resolver = MoreExecutors.listeningDecorator(Executors.newFixedThreadPool(2))
 
     override fun onCreate() {
         super.onCreate()
         // The video renderer runs on AvSync's clock offset (TextureView lip sync).
         val sources = YouTubeMediaSourceFactory(this)
-        val player = ExoPlayer.Builder(this, SyncedRenderersFactory(this))
+        val renderers = SyncedRenderersFactory(this).also { renderersFactory = it }
+        val player = ExoPlayer.Builder(this, renderers)
             .setMediaSourceFactory(sources)
             // Auto quality climbs after 2 s of buffer instead of the default 10 s, so a
             // video that starts low reaches HD within a few seconds (YouTube-like).
@@ -165,6 +167,8 @@ class PlaybackService : MediaSessionService() {
             release()
         }
         session = null
+        renderersFactory?.release()
+        renderersFactory = null
         resolver.shutdown()
         super.onDestroy()
     }
