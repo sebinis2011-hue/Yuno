@@ -5,9 +5,14 @@ on:
     branches:
       - main
       - feat/repeat-ryd-dearrow
+      - feat/local-media-features
+      - integration/main-sync-repeat-ryd-dearrow
+      - fix/youtube-history-auth-headers
   pull_request:
     branches:
       - main
+      - feat/repeat-ryd-dearrow
+      - integration/main-sync-repeat-ryd-dearrow
   workflow_dispatch:
 
 permissions:
@@ -38,10 +43,29 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
-      - name: Run JVM unit tests
-        run: ./gradlew testDebugUnitTest --console=plain
-      - name: Assemble debug and release APKs
-        run: ./gradlew assembleDebug assembleRelease --console=plain
+      - name: Run tests and assemble APKs (retry Maven Central 429 only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_gradle_with_429_retry() {
+            local label="$1"
+            shift
+            for attempt in 1 2 3; do
+              local log_file="$RUNNER_TEMP/gradle-${label}-${attempt}.log"
+              if ./gradlew "$@" --console=plain 2>&1 | tee "$log_file"; then
+                return 0
+              fi
+              if ! grep -Eiq 'HTTP[[:space:]]*429|status code[[:space:]:]*429|Too Many Requests' "$log_file"; then
+                return 1
+              fi
+              if [ "$attempt" -eq 3 ]; then
+                return 1
+              fi
+              sleep $((attempt * 20))
+            done
+          }
+          run_gradle_with_429_retry unit-tests testDebugUnitTest
+          run_gradle_with_429_retry apk-build assembleDebug assembleRelease
       - uses: actions/upload-artifact@v4
         if: success()
         with:

@@ -13,7 +13,7 @@ import androidx.compose.ui.graphics.Color
 import okhttp3.Request
 import org.json.JSONArray
 import java.security.MessageDigest
-import java.util.concurrent.ConcurrentHashMap
+import java.util.LinkedHashMap
 
 /**
  * SponsorBlock (sponsor.ajay.app). Segment data is CC BY-NC-SA 4.0: credited in the
@@ -50,9 +50,18 @@ object SponsorBlock {
         val label: String get() = str(labelRes)
     }
 
+    enum class SegmentSource { Community, LocalSuggestion }
+
     @Immutable
-    data class Segment(val uuid: String, val category: Category, val startMs: Long, val endMs: Long) {
-        val action get() = actionFor(category)
+    data class Segment(
+        val uuid: String,
+        val category: Category,
+        val startMs: Long,
+        val endMs: Long,
+        val source: SegmentSource = SegmentSource.Community,
+    ) {
+        // Local detections are suggestions, never silently skipped: transcript heuristics can be wrong.
+        val action get() = if (source == SegmentSource.LocalSuggestion) Action.Button else actionFor(category)
         val lengthMs get() = endMs - startMs
     }
 
@@ -89,21 +98,111 @@ object SponsorBlock {
 
     // ── Segments ─────────────────────────────────────────────────────────────────
 
-    /** Segments by video id, fetched once per process; read by both the UI and the service. */
-    private val cache = ConcurrentHashMap<String, List<Segment>>()
-    /** Snapshot for the UI (scrubber marks, skip button). */
+    /** Bounded per-process cache: old video IDs must not accumulate for the lifetime of playback. */
+    private val cacheLock = Any()
+    private val cache = LinkedHashMap<String, List<Segment>>(64, 0.75f, true)
+    private const val MAX_CACHED_VIDEOS = 64
+
+    /** Bounded UI snapshot for scrubber marks and the skip button. */
+    private val uiLock = Any()
+    private val uiOrder = LinkedHashMap<String, Unit>(32, 0.75f, true)
+    private const val MAX_UI_VIDEOS = 32
     val forUi = mutableStateMapOf<String, List<Segment>>()
     var lastSkip by mutableStateOf<Skip?>(null)
 
-    fun cached(videoId: String): List<Segment>? = cache[videoId]
+    fun cached(videoId: String): List<Segment>? = synchronized(cacheLock) { cache[videoId] }
+
+    private fun rememberUiSegments(videoId: String, segments: List<Segment>) {
+        synchronized(uiLock) {
+            forUi[videoId] = segments
+            uiOrder[videoId] = Unit
+            while (uiOrder.size > MAX_UI_VIDEOS) {
+                val oldest = uiOrder.entries.iterator().next().key
+                uiOrder.remove(oldest)
+                forUi.remove(oldest)
+            }
+        }
+    }
+
+    /** Replaces community results while retaining local suggestions that may have finished first. */
+    fun setCommunitySegments(videoId: String, community: List<Segment>) {
+        synchronized(uiLock) {
+            val local = forUi[videoId].orEmpty().filter { it.source == SegmentSource.LocalSuggestion }
+            rememberUiSegments(
+                videoId,
+                (community + local)
+                    .distinctBy { Triple(it.source, it.startMs, it.endMs) }
+                    .sortedBy { it.startMs },
+            )
+        }
+    }
+
+    fun removeLocalSuggestions() {
+        synchronized(uiLock) {
+            for (videoId in forUi.keys.toList()) {
+                forUi[videoId] = forUi[videoId].orEmpty().filter { it.source != SegmentSource.LocalSuggestion }
+            }
+        }
+    }
+
+    fun removeCommunitySegments() {
+        synchronized(uiLock) {
+            for (videoId in forUi.keys.toList()) {
+                forUi[videoId] = forUi[videoId].orEmpty().filter { it.source == SegmentSource.LocalSuggestion }
+            }
+        }
+    }
+
+    /** Adds on-device suggestions to the same player timeline without contacting SponsorBlock. */
+    fun addLocalSuggestions(videoId: String, candidates: List<LocalSponsorCandidate>) {
+        if (videoId.isBlank() || candidates.isEmpty()) return
+        synchronized(uiLock) {
+            val existing = forUi[videoId].orEmpty()
+            val additions = candidates.map { candidate ->
+                Segment(
+                    uuid = "local:${candidate.startMs}:${candidate.endMs}",
+                    category = Category.Sponsor,
+                    startMs = candidate.startMs,
+                    endMs = candidate.endMs,
+                    source = SegmentSource.LocalSuggestion,
+                )
+            }
+            val ordered = (existing + additions)
+                .distinctBy { Triple(it.source, it.startMs, it.endMs) }
+                .sortedBy { it.startMs }
+            val merged = ArrayList<Segment>()
+            for (segment in ordered) {
+                val previous = merged.lastOrNull()
+                if (previous != null &&
+                    previous.source == SegmentSource.LocalSuggestion &&
+                    segment.source == SegmentSource.LocalSuggestion &&
+                    segment.startMs <= previous.endMs + LOCAL_MERGE_GAP_MS
+                ) {
+                    merged[merged.lastIndex] = previous.copy(endMs = maxOf(previous.endMs, segment.endMs))
+                } else {
+                    merged += segment
+                }
+            }
+            rememberUiSegments(videoId, merged)
+        }
+    }
+
+    private const val LOCAL_MERGE_GAP_MS = 2_500L
 
     /** Blocking; call off the main thread. Never throws — no segments is a valid answer. */
     fun fetch(videoId: String): List<Segment> {
-        cache[videoId]?.let { return it }
+        if (!MediaFeatureSettings.communitySponsorSegmentsEnabled) return emptyList()
+        synchronized(cacheLock) { cache[videoId]?.let { return it } }
         val segments = runCatching { request(videoId) }
             .onFailure { Log.w("Yuno", "SponsorBlock lookup failed for $videoId", it) }
             .getOrNull() ?: return emptyList() // not cached: a later open retries
-        cache[videoId] = segments
+        synchronized(cacheLock) {
+            cache[videoId] = segments
+            while (cache.size > MAX_CACHED_VIDEOS) {
+                val oldest = cache.entries.iterator().next().key
+                cache.remove(oldest)
+            }
+        }
         return segments
     }
 

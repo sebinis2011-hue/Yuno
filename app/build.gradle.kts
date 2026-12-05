@@ -96,6 +96,10 @@ dependencies {
     implementation("com.google.guava:guava:33.3.1-android")
     // Captions translated on the phone (YouTube refuses its own auto-translate): a model per language, downloaded on first use.
     implementation("com.google.mlkit:translate:17.0.3")
+    // Bundled OCR model: video-frame text stays on device and works without Play Services downloads.
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    // Offline multilingual Whisper (ONNX INT8 model downloaded explicitly by the user).
+    implementation("com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v2.0.2")
     // The bell's new-video check runs every 15 minutes with no window open (NewVideos).
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     // Foldables: where the fold runs and whether the phone is half open (Adaptive.kt).

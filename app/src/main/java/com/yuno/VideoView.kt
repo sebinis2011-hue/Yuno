@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ClosedCaption
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Pause
@@ -573,6 +574,14 @@ fun VideoContent(
                         touched()
                         if (!toggleDrop(DropKind.Speed, 2)) state.sheet = PlayerSheet.Speed
                     }
+                    OverlayTile(
+                        stringResource(R.string.video_lyrics), enabled, tool,
+                        filled = state.lyrics.hasLyrics,
+                        onClick = {
+                            touched()
+                            state.sheet = PlayerSheet.Lyrics
+                        },
+                    ) { ink -> Icon(Icons.Rounded.MusicNote, null, tint = ink, modifier = Modifier.size(tool * 0.52f)) }
                     if (state.captions.tracks.isNotEmpty()) {
                         OverlayTile(
                             stringResource(R.string.video_captions), enabled, tool, filled = state.captions.on,
