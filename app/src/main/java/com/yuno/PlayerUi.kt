@@ -398,6 +398,15 @@ fun PlayerScreen(
                 onClose = { state.sheet = null },
             )
         }
+        if (state.sheet == PlayerSheet.Lyrics) {
+            val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
+            val videoBottom = top + StageTopGap + (screenW - StageSideGap * 2) / state.stageAspect
+            LyricsPanel(
+                state,
+                partialTop = videoBottom + 10.dp,
+                onClose = { state.sheet = null },
+            )
+        }
     }
 }
 

@@ -9,6 +9,9 @@ import androidx.annotation.OptIn
 import androidx.annotation.RequiresApi
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.audio.TeeAudioProcessor
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
@@ -51,6 +54,7 @@ object AvSync {
     // UI thread only from here.
 
     private val samples = LongArray(WINDOW)
+    private val sortedSamples = LongArray(WINDOW)
     private var sampleCount = 0
     private var nextSample = 0
     private var lastSampledNs = 0L
@@ -100,7 +104,9 @@ object AvSync {
         nextSample = (nextSample + 1) % WINDOW
         if (sampleCount < WINDOW) sampleCount++
         if (sampleCount < MIN_SAMPLES) return
-        val median = samples.copyOf(sampleCount).apply { sort() }[sampleCount / 2]
+        for (index in 0 until sampleCount) sortedSamples[index] = samples[index]
+        sortedSamples.sort(0, sampleCount)
+        val median = sortedSamples[sampleCount / 2]
         val next = median.coerceIn(-MAX_OFFSET_US, MAX_OFFSET_US)
         if (abs(next - offsetUs) >= HYSTERESIS_US) {
             Log.i(
@@ -125,6 +131,20 @@ object AvSync {
 /** The default renderers, with the video one replaced by [SyncedVideoRenderer]. */
 @OptIn(UnstableApi::class)
 class SyncedRenderersFactory(context: Context) : DefaultRenderersFactory(context) {
+    private val audioAnalysisTap = LocalAudioAnalysisTap()
+
+    fun release() = audioAnalysisTap.release()
+
+    override fun buildAudioSink(
+        context: Context,
+        enableFloatOutput: Boolean,
+        enableAudioOutputPlaybackParams: Boolean,
+    ): AudioSink? = DefaultAudioSink.Builder(context)
+        .setEnableFloatOutput(enableFloatOutput)
+        .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+        .setAudioProcessors(arrayOf(TeeAudioProcessor(audioAnalysisTap)))
+        .build()
+
     override fun buildVideoRenderers(
         context: Context,
         extensionRendererMode: Int,

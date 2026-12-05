@@ -63,13 +63,15 @@ import java.util.concurrent.Executors
 class PlaybackService : MediaSessionService() {
 
     private var session: MediaSession? = null
+    private var renderersFactory: SyncedRenderersFactory? = null
     private val resolver = MoreExecutors.listeningDecorator(Executors.newFixedThreadPool(2))
 
     override fun onCreate() {
         super.onCreate()
         // The video renderer runs on AvSync's clock offset (TextureView lip sync).
         val sources = YouTubeMediaSourceFactory(this)
-        val player = ExoPlayer.Builder(this, SyncedRenderersFactory(this))
+        val renderers = SyncedRenderersFactory(this).also { renderersFactory = it }
+        val player = ExoPlayer.Builder(this, renderers)
             .setMediaSourceFactory(sources)
             // Auto quality climbs after 2 s of buffer instead of the default 10 s, so a
             // video that starts low reaches HD within a few seconds (YouTube-like).
@@ -108,6 +110,7 @@ class PlaybackService : MediaSessionService() {
             .setSeekBackIncrementMs(SeekStep.ms)
             .setSeekForwardIncrementMs(SeekStep.ms)
             .build()
+        audioAnalysisClockUpdater = AudioAnalysisClockUpdater(player).also(player::addListener)
         // Apply the persisted repeat mode in the service so it also works in background playback.
         player.repeatMode = if (RepeatPlayback.enabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         val openApp = PendingIntent.getActivity(
@@ -116,7 +119,7 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         player.setVideoFrameMetadataListener { _, releaseTimeNs, _, _ -> AvSync.onFrameReleased(releaseTimeNs) }
-        player.addListener(SponsorSkipper(player))
+        sponsorSkipper = SponsorSkipper(player).also(player::addListener)
         player.addListener(SpeedKeeper(player))
         // Before the session's own listener: the UI must see the recovery when the error reaches it.
         player.addListener(StreamRecoverer(player, sources, resolver))
@@ -148,15 +151,24 @@ class PlaybackService : MediaSessionService() {
 
     private var resumeSaver: ResumeSaver? = null
     private var watchTime: WatchTimeReporter? = null
+    private var audioAnalysisClockUpdater: AudioAnalysisClockUpdater? = null
+    private var sponsorSkipper: SponsorSkipper? = null
 
     override fun onDestroy() {
         resumeSaver?.saveNow()
-        watchTime?.finish()
+        watchTime?.release()
+        watchTime = null
+        audioAnalysisClockUpdater?.release()
+        audioAnalysisClockUpdater = null
+        sponsorSkipper?.release()
+        sponsorSkipper = null
         session?.run {
             player.release()
             release()
         }
         session = null
+        renderersFactory?.release()
+        renderersFactory = null
         resolver.shutdown()
         super.onDestroy()
     }
@@ -311,7 +323,7 @@ private class WatchTimeReporter(private val player: ExoPlayer) : Player.Listener
         if (id == videoId) return
         finish()
         videoId = id
-        if (id == null || !Account.signedIn) return
+        if (id == null || !Account.signedIn || !YouTubeHistorySync.enabled) return
         startedAt = android.os.SystemClock.elapsedRealtime()
         if (player.isPlaying) startStretch()
         io.execute {
@@ -322,7 +334,7 @@ private class WatchTimeReporter(private val player: ExoPlayer) : Player.Listener
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
-        if (videoId == null || !Account.signedIn) return
+        if (videoId == null || !Account.signedIn || !YouTubeHistorySync.enabled) return
         if (isPlaying) {
             startStretch()
         } else {
@@ -336,6 +348,12 @@ private class WatchTimeReporter(private val player: ExoPlayer) : Player.Listener
         endStretch(oldPosition.positionMs)
         // A seek within the video starts a new stretch; moving to another video waits for it.
         if (oldPosition.mediaItemIndex == newPosition.mediaItemIndex && player.isPlaying) stretchFrom = newPosition.positionMs
+    }
+
+    /** Flushes the final ping and stops the service-owned executor on teardown. */
+    fun release() {
+        finish()
+        io.shutdown()
     }
 
     /** The video is over for this session (moved on, closed, service ending): last ping. */
@@ -368,7 +386,13 @@ private class WatchTimeReporter(private val player: ExoPlayer) : Player.Listener
     }
 
     private fun onTick() {
-        if (!player.isPlaying) return
+        if (!player.isPlaying || !Account.signedIn || !YouTubeHistorySync.enabled) {
+            main.removeCallbacks(tick)
+            stretchFrom = null
+            starts.clear()
+            ends.clear()
+            return
+        }
         val now = player.currentPosition
         endStretch(now)
         stretchFrom = now
@@ -378,6 +402,7 @@ private class WatchTimeReporter(private val player: ExoPlayer) : Player.Listener
 
     /** Sends what has been played since the last ping (kept for later until the session exists). */
     private fun send(playing: Boolean, final: Boolean) {
+        if (!YouTubeHistorySync.enabled) { starts.clear(); ends.clear(); return }
         val s = session ?: return
         if (starts.isEmpty() && !final) return
         pings++
@@ -398,29 +423,35 @@ private class WatchTimeReporter(private val player: ExoPlayer) : Player.Listener
 }
 
 /**
- * Keeps the last 3 minutes of the video in memory (rewinds and replays within them are
- * instant) and loads ahead as far as a memory budget allows, topping up continuously.
+ * Bounds compressed media buffering separately from the Java large-heap limit.
  *
- * The budget covers the back buffer too (the allocator counts both), so it is 60% of the
- * app's large heap (largeHeap is on): ~300 MB on a Pixel. At 1080p (~7 Mbps) that is 3 min
- * behind + ~2 min ahead; far more ahead at lower qualities.
- * However full the budget, the player always loads [MIN_AHEAD_MS] ahead, so a full back
- * buffer can never starve playback.
- * Starting needs 1 s of media (2 s after a stall): at 1080p60 that halves what must download
- * before the first frame.
+ * The allocator budget is based on the normal memory class, not largeMemoryClass:
+ * codec, graphics and JNI allocations still compete for physical process memory.
+ * A short back buffer and a forward-time ceiling prevent low-bitrate streams from
+ * growing an unexpectedly large buffer.
  */
+internal fun calculatePlaybackBufferBudgetBytes(memoryClassMb: Int, isLowRamDevice: Boolean): Long {
+    val percent = if (isLowRamDevice) 20L else 25L
+    val calculated = memoryClassMb.coerceAtLeast(1).toLong() * 1024L * 1024L * percent / 100L
+    return calculated.coerceIn(MIN_BUFFER_BUDGET_BYTES, MAX_BUFFER_BUDGET_BYTES)
+}
+
+private const val MIN_BUFFER_BUDGET_BYTES = 32L * 1024L * 1024L
+private const val MAX_BUFFER_BUDGET_BYTES = 96L * 1024L * 1024L
+
 @OptIn(UnstableApi::class)
 private class MemoryBudgetLoadControl(
     context: Context,
-    private val budgetBytes: Long = context.getSystemService(ActivityManager::class.java)
-        .largeMemoryClass * 1024L * 1024L * 60 / 100,
+    private val budgetBytes: Long = context.getSystemService(ActivityManager::class.java).let { manager ->
+        calculatePlaybackBufferBudgetBytes(manager.memoryClass, manager.isLowRamDevice)
+    },
     private val inner: DefaultLoadControl = DefaultLoadControl.Builder()
-        .setBufferDurationsMs(MIN_AHEAD_MS, Int.MAX_VALUE, 1_000, 2_000)
+        .setBufferDurationsMs(MIN_AHEAD_MS, MAX_BUFFER_MS, 1_000, 2_000)
         .setBackBuffer(BACK_BUFFER_MS, /* retainBackBufferFromKeyframe = */ true)
         .setTargetBufferBytes(budgetBytes.toInt())
         .build(),
 ) : LoadControl {
-    // Forwarded one by one: Kotlin's `by` delegation skips Java default methods, and every
+    // Forwarded one by one: Kotlin's by delegation skips Java default methods, and every
     // method the player calls is one (the old defaults throw "not implemented").
     override fun onPrepared(playerId: PlayerId) = inner.onPrepared(playerId)
     override fun onTracksSelected(
@@ -444,18 +475,18 @@ private class MemoryBudgetLoadControl(
     ) = inner.shouldContinuePreloading(playerId, timeline, mediaPeriodId, bufferedDurationUs)
 
     override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {
-        // Media time drains faster at higher speeds; keep the same wall-clock cushion.
-        val minAheadUs = (MIN_AHEAD_MS * 1_000L * maxOf(1f, parameters.playbackSpeed)).toLong()
-        if (parameters.bufferedDurationUs < minAheadUs) return true
-        return inner.getAllocator(parameters.playerId).totalBytesAllocated < budgetBytes
+        // Let Media3 enforce both the time and allocator limits. Forcing the minimum time
+        // buffer here would override its size guard and could exceed the memory budget on
+        // high-bitrate streams before 15 seconds have been buffered.
+        return inner.shouldContinueLoading(parameters)
     }
 
     companion object {
         const val MIN_AHEAD_MS = 15_000
-        const val BACK_BUFFER_MS = 3 * 60_000
+        const val MAX_BUFFER_MS = 90_000
+        const val BACK_BUFFER_MS = 30_000
     }
 }
-
 /**
  * Each video starts at 1×, or at the remembered speed ([PlaybackSpeed]). Only a new video
  * resets it: fresh links (StreamRecoverer) or a quality switch reload the same video and keep
@@ -488,29 +519,41 @@ private class SpeedKeeper(private val player: ExoPlayer) : Player.Listener {
 private class SponsorSkipper(private val player: ExoPlayer) : Player.Listener {
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
+    @Volatile private var released = false
+
+    fun release() {
+        released = true
+        io.shutdownNow()
+    }
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+        if (released) return
         val id = mediaItem?.mediaId?.takeIf { it.isNotBlank() } ?: return
-        io.execute {
-            val segments = SponsorBlock.fetch(id)
-            main.post {
-                SponsorBlock.forUi[id] = segments
-                // Still the same item? (The user may have moved on during the lookup.)
-                if (player.currentMediaItem?.mediaId != id) return@post
-                val index = player.currentMediaItemIndex
-                segments.forEach { segment ->
-                    player.createMessage { _, _ -> skip(id, segment) }
-                        .setLooper(Looper.getMainLooper())
-                        .setPosition(index, segment.startMs)
-                        .send()
+        runCatching {
+            io.execute {
+                if (released) return@execute
+                val segments = SponsorBlock.fetch(id)
+                if (released) return@execute
+                main.post {
+                    if (released) return@post
+                    SponsorBlock.setCommunitySegments(id, segments)
+                    // Still the same item? (The user may have moved on during the lookup.)
+                    if (player.currentMediaItem?.mediaId != id) return@post
+                    val index = player.currentMediaItemIndex
+                    segments.forEach { segment ->
+                        player.createMessage { _, _ -> skip(id, segment) }
+                            .setLooper(Looper.getMainLooper())
+                            .setPosition(index, segment.startMs)
+                            .send()
+                    }
                 }
             }
-        }
+        }.onFailure { if (!released) Log.w("Yuno", "Could not schedule SponsorBlock lookup", it) }
     }
 
     private fun skip(videoId: String, segment: SponsorBlock.Segment) {
         // Settings are read at the moment of the skip, so changing them applies immediately.
-        if (!SponsorBlock.enabled || segment.action != SponsorBlock.Action.Auto) return
+        if (!SponsorBlock.enabled || !MediaFeatureSettings.communitySponsorSegmentsEnabled || segment.action != SponsorBlock.Action.Auto) return
         if (player.currentMediaItem?.mediaId != videoId) return
         if (player.currentPosition > segment.endMs - 500) return
         Log.i("Yuno", "SponsorBlock: skipping ${segment.category.key} ${segment.startMs}-${segment.endMs} in $videoId")
@@ -525,6 +568,7 @@ private class SponsorSkipper(private val player: ExoPlayer) : Player.Listener {
         val start = android.os.SystemClock.uptimeMillis()
         val step = object : Runnable {
             override fun run() {
+                if (released) return
                 val t = ((android.os.SystemClock.uptimeMillis() - start).toFloat() / durationMs).coerceIn(0f, 1f)
                 player.volume = from + (to - from) * t
                 if (t < 1f) main.postDelayed(this, 16) else then()

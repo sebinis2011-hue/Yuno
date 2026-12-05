@@ -1,6 +1,7 @@
 package com.yuno
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.memory.MemoryCache
@@ -35,9 +36,14 @@ class YunoApplication : Application(), ImageLoaderFactory {
         ChaptersStayOpen.init(this)
         AutoPip.init(this)
         CaptionSettings.init(this)
+        MediaFeatureSettings.init(this)
+        WhisperTinyModelManager.init(this)
+        YouTubeHistorySync.init(this)
+        LyricsStore.init(this)
         CaptionTranslator.refresh()
         SearchHistory.init(this)
         ResumeStore.init(this)
+        WatchHistory.init(this)
         SavedSession.init(this)
         Account.init(this)
         Bells.init(this)
@@ -56,6 +62,26 @@ class YunoApplication : Application(), ImageLoaderFactory {
                 }
             },
         )
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        val uiHidden = level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
+        val backgroundPressure = level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+        if (backgroundPressure) {
+            LocalAudioAi.trimMemory(suspendCapture = true)
+        } else if (uiHidden && !MediaFeatureSettings.audioAnalysisCaptureEnabled) {
+            LocalAudioAi.trimMemory()
+        }
+        if (uiHidden || backgroundPressure) {
+            LocalVideoSponsorOcr.trimMemory()
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        LocalAudioAi.trimMemory(suspendCapture = true)
+        LocalVideoSponsorOcr.trimMemory()
     }
 
     // Thumbnails are in every list and the player; a short crossfade replaces pop-in.
