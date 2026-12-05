@@ -747,6 +747,12 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
     private fun prepare(p: ShortPlayer, why: String): Boolean {
         val id = p.id ?: return false
         val item = MediaItem.Builder().setMediaId(id).setUri(YouTube.watchUrl(id)).build()
+        // If the banked/custom DASH path failed before, use the same extractor-backed
+        // resolver as the main player instead of rebuilding the identical DASH source.
+        if (p.forceStandardResolver) {
+            p.prepareDirect(why, item)
+            return true
+        }
         ShortsBank.get(id)?.let { e ->
             p.prepare(why, ShortsBank.mediaSource(e.video, e.audio, item), e.urls, banked = true)
             // Seen already (it's the one on screen): the player has it now; the bank lets it go.
@@ -846,10 +852,9 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
         val id = player.id ?: return
         // A banked short missing some bytes asked YouTube with its old link: play it live instead.
         if (player.banked) {
-            Log.w(TAG, "shorts bank: $id didn't play from the bank (${error.errorCodeName}); playing it live")
+            Log.w(TAG, "shorts bank: $id didn't play from the bank (${error.errorCodeName}); switching to standard resolver")
             ShortsBank.forget(id)
-            if (StreamCache.get(id) == null) details.remove(id)
-            player.unprepare()
+            player.fallbackToStandardResolver()
             return
         }
         // An expired or network-bound link (HTTP 403): fresh links once, as the main player does.
@@ -873,6 +878,12 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
                 if (player.index == index) assigned[index - 1]?.unprepare()
                 return
             }
+        }
+        // Some Shorts expose stream variants that our generated DASH pair cannot play.
+        // Give the standard extractor-backed resolver one chance before marking the Short failed.
+        if (player.fallbackToStandardResolver()) {
+            Log.w(TAG, "shorts: custom stream path failed for $id (${error.errorCodeName}); trying standard resolver", error)
+            return
         }
         Log.w(TAG, "shorts: playback error for $id (${error.errorCodeName})", error)
         failed[id] = "This Short can't play right now."
@@ -1188,6 +1199,9 @@ internal class ShortPlayer(context: Context, private val state: ShortsState) {
         private set
     private var surface: Surface? = null
     private var retried = false
+    /** Avoids rebuilding a custom DASH source after it has already failed for this Short. */
+    var forceStandardResolver = false
+        private set
     private var loadedNoted = false
     /** How far ahead of its position it may load (ms); read on the playback thread. */
     @Volatile
@@ -1225,6 +1239,7 @@ internal class ShortPlayer(context: Context, private val state: ShortsState) {
         prepared = false
         firstFrame = false
         retried = false
+        forceStandardResolver = false
         loadedNoted = false
         capMs = PreviewMs
         urls = emptyList()
@@ -1269,6 +1284,14 @@ internal class ShortPlayer(context: Context, private val state: ShortsState) {
     fun retry(): Boolean {
         if (retried) return false
         retried = true
+        unprepare()
+        return true
+    }
+
+    /** Switches once from bank/custom DASH to the main player's resolver. */
+    fun fallbackToStandardResolver(): Boolean {
+        if (forceStandardResolver) return false
+        forceStandardResolver = true
         unprepare()
         return true
     }
