@@ -493,6 +493,7 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
     }
 
     fun release() {
+        CrashLog.record("audio", "tap-release", "queued=${queue.size}")
         released = true
         generation.incrementAndGet()
         queue.clear()
@@ -583,12 +584,12 @@ object LocalAudioAi {
                     }.onFailure { android.util.Log.w("YunoAudioAI", "Could not save timed lyrics", it) }
                 }
                 if (MediaFeatureSettings.localAudioSponsorDetectionEnabled) {
-                    SponsorBlock.addLocalSuggestions(
-                        videoId,
-                        LocalSponsorDetector.detect(transcription.cues),
-                    )
+                    val suggestions = LocalSponsorDetector.detect(transcription.cues)
+                    CrashLog.record("sponsor", "transcript-scan-complete", "cues=${transcription.cues.size} suggestions=${suggestions.size}")
+                    SponsorBlock.addLocalSuggestions(videoId, suggestions)
                 }
             } finally {
+                CrashLog.record("whisper", "inference-finished", "heapUsedMb=${(Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / (1024 * 1024)}")
                 synchronized(this@LocalAudioAi) {
                     AudioChunkBufferPool.recycle(samples)
                     inferenceRunning.set(false)
