@@ -280,6 +280,7 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
     @Volatile private var sampleRateHz = 0
     @Volatile private var channelCount = 0
     @Volatile private var encoding = C.ENCODING_INVALID
+    @Volatile private var released = false
 
     // Worker-thread-owned state. Never accessed or mutated by Media3's audio callback.
     private var workerSampleRateHz = 0
@@ -297,6 +298,7 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
     }
 
     override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) {
+        if (released) return
         this.sampleRateHz = sampleRateHz
         this.channelCount = channelCount
         this.encoding = encoding
@@ -306,6 +308,7 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
     }
 
     override fun handleBuffer(buffer: ByteBuffer) {
+        if (released) return
         if (!WhisperTinyModelManager.installed ||
             !MediaFeatureSettings.audioAnalysisCaptureEnabled ||
             LocalAudioAi.captureSuspendedForMemoryPressure
@@ -320,7 +323,13 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
         val channels = channelCount
         val pcmEncoding = encoding
         val byteCount = buffer.remaining()
-        if (rate <= 0 || channels <= 0 || byteCount <= 0 || byteCount > MAX_PACKET_BYTES) return
+        if (rate <= 0 || channels <= 0 || byteCount <= 0) return
+        if (byteCount > MAX_PACKET_BYTES) {
+            queue.clear()
+            generation.incrementAndGet()
+            pendingDiscontinuity.set(true)
+            return
+        }
 
         // TeeAudioProcessor owns/reuses its input buffer. Copy before returning; never enqueue it.
         val bytes = ByteArray(byteCount)
@@ -348,7 +357,7 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
     }
 
     private fun consumeQueue() {
-        while (!Thread.currentThread().isInterrupted) {
+        while (!released && !Thread.currentThread().isInterrupted) {
             val packet = try {
                 queue.take()
             } catch (_: InterruptedException) {
@@ -455,6 +464,13 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
         chunkStartMs = 0L
         chunkSpeed = 1f
         sampleCount = 0
+    }
+
+    fun release() {
+        released = true
+        generation.incrementAndGet()
+        queue.clear()
+        worker.interrupt()
     }
 
     private companion object {
