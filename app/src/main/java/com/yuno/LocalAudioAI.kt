@@ -28,8 +28,10 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.math.min
@@ -256,28 +258,51 @@ internal object PcmAudioDecoder {
  * Copies only decoded PCM into bounded 15-second windows. It never modifies or stores
  * the player's original ByteBuffer; analysis runs off the playback thread.
  */
+private data class AudioPcmPacket(
+    val bytes: ByteArray,
+    val sampleRateHz: Int,
+    val channelCount: Int,
+    val encoding: Int,
+    val clock: AudioPlaybackSnapshot,
+    val generation: Long,
+)
+
+/**
+ * The Media3 callback performs only a bounded byte copy and a non-blocking queue offer.
+ * PCM decoding, mono conversion, chunk assembly and Whisper submission run on one worker.
+ */
 @OptIn(UnstableApi::class)
 class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
-    private val lock = Any()
-    private var sampleRateHz = 0
-    private var channelCount = 0
-    private var encoding = C.ENCODING_INVALID
-    private var videoId: String? = null
+    private val queue = ArrayBlockingQueue<AudioPcmPacket>(MAX_QUEUED_PACKETS)
+    private val generation = AtomicLong(0L)
+    private val pendingDiscontinuity = AtomicBoolean(false)
+
+    @Volatile private var sampleRateHz = 0
+    @Volatile private var channelCount = 0
+    @Volatile private var encoding = C.ENCODING_INVALID
+
+    // Worker-thread-owned state. Never accessed or mutated by Media3's audio callback.
+    private var workerSampleRateHz = 0
+    private var workerVideoId: String? = null
     private var chunkStartMs = 0L
     private var chunkSpeed = 1f
     private var sampleCount = 0
     private val emptyBuffer = FloatArray(0)
     private var samples = emptyBuffer
-    // Reused for every AudioBufferSink callback instead of allocating one FloatArray per buffer.
     private var monoScratch = emptyBuffer
 
+    private val worker = Thread({ consumeQueue() }, "Yuno-Audio-Analysis").apply {
+        isDaemon = true
+        start()
+    }
+
     override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) {
-        synchronized(lock) {
-            this.sampleRateHz = sampleRateHz
-            this.channelCount = channelCount
-            this.encoding = encoding
-            clearChunk()
-        }
+        this.sampleRateHz = sampleRateHz
+        this.channelCount = channelCount
+        this.encoding = encoding
+        generation.incrementAndGet()
+        queue.clear()
+        pendingDiscontinuity.set(true)
     }
 
     override fun handleBuffer(buffer: ByteBuffer) {
@@ -285,74 +310,122 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
             !MediaFeatureSettings.audioAnalysisCaptureEnabled ||
             LocalAudioAi.captureSuspendedForMemoryPressure
         ) {
-            synchronized(lock) {
-                clearChunk()
-                // Capture is disabled: drop these large working arrays instead of returning
-                // them to the reuse pool, otherwise the optional feature retains PCM memory.
-                samples = emptyBuffer
-                monoScratch = emptyBuffer
-            }
+            generation.incrementAndGet()
+            queue.clear()
+            pendingDiscontinuity.set(true)
             return
         }
 
-        val clock = AudioPlaybackClock.snapshot
-        val id = clock.videoId ?: return
-        if (!clock.playing || sampleRateHz <= 0 || channelCount <= 0) return
+        val rate = sampleRateHz
+        val channels = channelCount
+        val pcmEncoding = encoding
+        val byteCount = buffer.remaining()
+        if (rate <= 0 || channels <= 0 || byteCount <= 0 || byteCount > MAX_PACKET_BYTES) return
 
-        val frames = PcmAudioDecoder.frameCount(buffer, channelCount, encoding)
-        if (frames <= 0) return
-        if (monoScratch.size < frames) monoScratch = FloatArray(frames)
-        val decodedFrames = PcmAudioDecoder.decodeInto(buffer, channelCount, encoding, monoScratch)
-        if (decodedFrames <= 0) return
+        // TeeAudioProcessor owns/reuses its input buffer. Copy before returning; never enqueue it.
+        val bytes = ByteArray(byteCount)
+        buffer.duplicate().get(bytes)
+        val packet = AudioPcmPacket(
+            bytes = bytes,
+            sampleRateHz = rate,
+            channelCount = channels,
+            encoding = pcmEncoding,
+            clock = AudioPlaybackClock.snapshot,
+            generation = generation.get(),
+        )
 
-        synchronized(lock) {
-            val position = clock.estimatedPositionMs()
-            val expected = if (sampleCount == 0) position else
-                chunkStartMs + (sampleCount * 1000.0 / sampleRateHz * chunkSpeed).toLong()
-            val changedVideo = videoId != null && videoId != id
-            val seeked = sampleCount > 0 && abs(position - expected) > 2_500L
-            val speedChanged = sampleCount > 0 && abs(chunkSpeed - clock.speed) > 0.08f
-            if (changedVideo || seeked || speedChanged) {
-                submitChunk()
-                clearChunk()
+        if (!queue.offer(packet)) {
+            // Bound memory and latency. Drop stale queued PCM, then start a fresh timeline.
+            queue.clear()
+            val nextGeneration = generation.incrementAndGet()
+            pendingDiscontinuity.set(true)
+            val newest = packet.copy(generation = nextGeneration)
+            if (!queue.offer(newest)) {
+                pendingDiscontinuity.set(true)
+                android.util.Log.w("YunoAudioAI", "PCM queue remained full after reset; dropping packet")
+            }
+        }
+    }
+
+    private fun consumeQueue() {
+        while (!Thread.currentThread().isInterrupted) {
+            val packet = try {
+                queue.take()
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return
             }
 
-            var offset = 0
-            while (offset < decodedFrames) {
-                if (sampleCount == 0) {
-                    videoId = id
-                    chunkStartMs = position +
-                        (offset * 1000.0 / sampleRateHz * clock.speed).toLong()
-                    chunkSpeed = clock.speed
-                    ensureSampleBuffer()
-                }
+            if (packet.generation != generation.get()) {
+                clearWorkerChunk()
+                continue
+            }
+            if (pendingDiscontinuity.getAndSet(false)) clearWorkerChunk()
 
-                val available = samples.size - sampleCount
-                if (available <= 0) {
-                    // Defensive recovery: never let a full/empty buffer stall the audio callback.
-                    submitChunk()
-                    clearChunk()
-                    ensureSampleBuffer()
-                    continue
-                }
+            try {
+                processPacket(packet)
+            } catch (failure: Exception) {
+                clearWorkerChunk()
+                android.util.Log.w("YunoAudioAI", "PCM analysis packet failed; capture will continue", failure)
+            }
+        }
+    }
 
-                val copy = min(decodedFrames - offset, available)
-                monoScratch.copyInto(samples, sampleCount, offset, offset + copy)
-                sampleCount += copy
-                offset += copy
+    private fun processPacket(packet: AudioPcmPacket) {
+        val clock = packet.clock
+        val id = clock.videoId ?: return
+        if (!clock.playing) return
 
-                if (sampleCount == samples.size) {
-                    submitChunk()
-                    clearChunk()
-                    // A single input buffer can straddle a 15-second boundary. The next
-                    // iteration acquires a fresh buffer and consumes the remaining samples.
-                }
+        val input = ByteBuffer.wrap(packet.bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val frames = PcmAudioDecoder.frameCount(input, packet.channelCount, packet.encoding)
+        if (frames <= 0) return
+        if (monoScratch.size < frames) monoScratch = FloatArray(frames)
+        val decodedFrames = PcmAudioDecoder.decodeInto(
+            input, packet.channelCount, packet.encoding, monoScratch,
+        )
+        if (decodedFrames <= 0) return
+
+        workerSampleRateHz = packet.sampleRateHz
+        val position = clock.estimatedPositionMs()
+        val expected = if (sampleCount == 0) position else
+            chunkStartMs + (sampleCount * 1000.0 / workerSampleRateHz * chunkSpeed).toLong()
+        val changedVideo = workerVideoId != null && workerVideoId != id
+        val seeked = sampleCount > 0 && abs(position - expected) > 2_500L
+        val speedChanged = sampleCount > 0 && abs(chunkSpeed - clock.speed) > 0.08f
+        if (changedVideo || seeked || speedChanged) clearWorkerChunk()
+
+        var offset = 0
+        while (offset < decodedFrames) {
+            if (sampleCount == 0) {
+                workerVideoId = id
+                chunkStartMs = position +
+                    (offset * 1000.0 / workerSampleRateHz * clock.speed).toLong()
+                chunkSpeed = clock.speed
+                ensureSampleBuffer()
+            }
+
+            val available = samples.size - sampleCount
+            if (available <= 0) {
+                submitChunk()
+                clearWorkerChunk()
+                ensureSampleBuffer()
+                continue
+            }
+
+            val copy = min(decodedFrames - offset, available)
+            monoScratch.copyInto(samples, sampleCount, offset, offset + copy)
+            sampleCount += copy
+            offset += copy
+
+            if (sampleCount == samples.size) {
+                submitChunk()
+                clearWorkerChunk()
             }
         }
     }
 
     private fun ensureSampleBuffer() {
-        val required = sampleRateHz * CHUNK_SECONDS
+        val required = workerSampleRateHz * CHUNK_SECONDS
         if (samples.size != required) {
             AudioChunkBufferPool.recycle(samples)
             samples = AudioChunkBufferPool.acquire(required)
@@ -360,36 +433,35 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
     }
 
     private fun submitChunk() {
-        val id = videoId ?: return
+        val id = workerVideoId ?: return
         val count = sampleCount
-        if (count < sampleRateHz * MIN_CHUNK_SECONDS) return
+        if (count < workerSampleRateHz * MIN_CHUNK_SECONDS) return
 
-        // Ownership transfers to the inference worker only when it accepts the chunk.
-        // The playback callback never copies a multi-megabyte audio window.
         if (LocalAudioAi.submit(
                 videoId = id,
                 startMs = chunkStartMs,
-                durationMs = (count * 1000.0 / sampleRateHz).toLong(),
+                durationMs = (count * 1000.0 / workerSampleRateHz).toLong(),
                 samples = samples,
                 sampleCount = count,
-                sampleRate = sampleRateHz,
+                sampleRate = workerSampleRateHz,
             )
         ) {
             samples = emptyBuffer
         }
     }
 
-    private fun clearChunk() {
-        videoId = null
+    private fun clearWorkerChunk() {
+        workerVideoId = null
         chunkStartMs = 0L
         chunkSpeed = 1f
         sampleCount = 0
-        // Keep the active backing array for reuse unless ownership was transferred.
     }
 
     private companion object {
         const val CHUNK_SECONDS = 15
         const val MIN_CHUNK_SECONDS = 4
+        const val MAX_QUEUED_PACKETS = 12
+        const val MAX_PACKET_BYTES = 256 * 1024
     }
 }
 
