@@ -9,6 +9,7 @@ on:
       - integration/main-sync-repeat-ryd-dearrow
       - fix/watch-history-account-bound-tracking
       - fix/youtube-history-auth-headers
+      - feat/video-frame-text-ocr-lyrics
   pull_request:
     branches:
       - main
