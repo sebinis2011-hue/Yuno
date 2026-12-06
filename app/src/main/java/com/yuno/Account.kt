@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
@@ -161,6 +162,35 @@ data class VideoAccountState(val like: LikeStatus, val subscribed: Boolean?, val
 
 /** One channel of the account's subscriptions list, with its bell (true = "All"; null = not given). */
 data class SubscribedChannel(val ref: ChannelRef, val bell: Boolean?)
+
+/**
+ * Validates that a tracking URL belongs to YouTube's authenticated stats session.
+ * YouTube has returned anonymous s.youtube.com URLs that answer HTTP 200 but do not
+ * update the signed-in account; normalize accepted stats hosts to the web origin.
+ */
+internal fun normalizeWatchTrackingUrl(baseUrl: String, endpoint: String): String? {
+    if (endpoint != "playback" && endpoint != "watchtime") return null
+    val url = baseUrl.toHttpUrlOrNull() ?: return null
+    if (!url.isHttps || url.host !in setOf("s.youtube.com", "www.youtube.com", "youtube.com")) return null
+    if (url.encodedPath != "/api/stats/$endpoint") return null
+    if (listOf("ei", "vm", "of").any { url.queryParameter(it).isNullOrBlank() }) return null
+    return url.newBuilder().host("www.youtube.com").build().toString()
+}
+
+/** Adds only absent parameters, retaining YouTube's original session values. */
+internal fun buildWatchTrackingUrl(baseUrl: String, endpoint: String, params: Map<String, String>): String? {
+    val normalized = normalizeWatchTrackingUrl(baseUrl, endpoint) ?: return null
+    val url = normalized.toHttpUrlOrNull() ?: return null
+    val builder = url.newBuilder()
+    params.forEach { (name, value) ->
+        if (url.queryParameter(name).isNullOrBlank()) {
+            builder.removeAllQueryParameters(name).addQueryParameter(name, value)
+        }
+    }
+    return builder.build().toString()
+}
+
+private fun formatSeconds(value: Double): String = String.format(java.util.Locale.US, "%.3f", value)
 
 class NotSignedInException : IOException("Not signed in")
 
@@ -1146,52 +1176,113 @@ object InnerTube {
         answer.optString("playlistId").ifBlank { throw IOException("YouTube didn't create the playlist") }
     }
 
-    /** One video being watched: the tracking URL for its watch-time pings. */
-    class WatchSession(val videoId: String, val watchtimeUrl: String, val cpn: String)
+    /** One account-bound playback session and its server-issued watch-time URL. */
+    class WatchSession(
+        val videoId: String,
+        val watchtimeUrl: String,
+        val cpn: String,
+        val lengthSeconds: Double?,
+    )
 
     /**
-     * Starts watching [videoId] on the account, as the web player does: fetch the signed-in
-     * player response and ping its playback URL, which puts the video in watch history.
-     * Returns the session for [pingWatchtime], or null if YouTube gave no tracking URLs.
+     * Starts a signed-in playback session. The same CPN is sent to /player and reused for
+     * both stats endpoints. Only account-session URLs are accepted; anonymous or incomplete
+     * tracking data is deliberately not sent because HTTP 200 can still be ignored by YouTube.
      */
     fun startWatch(videoId: String): WatchSession? {
-        val tracking = post("player", JSONObject().put("videoId", videoId)).optJSONObject("playbackTracking") ?: return null
         val cpn = (1..16).map { CPN_ALPHABET[Random.nextInt(CPN_ALPHABET.length)] }.joinToString("")
-        tracking.optJSONObject("videostatsPlaybackUrl")?.optString("baseUrl")?.ifBlank { null }?.let { base ->
-            ping(base, "ver=2&cpn=$cpn")
+        val response = post("player", JSONObject().put("videoId", videoId).put("cpn", cpn))
+        val tracking = response.optJSONObject("playbackTracking") ?: run {
+            Log.w("Yuno", "Watch history unavailable: player response has no playback tracking")
+            return null
         }
-        val watchtime = tracking.optJSONObject("videostatsWatchtimeUrl")?.optString("baseUrl")?.ifBlank { null } ?: return null
-        return WatchSession(videoId, watchtime, cpn)
+        val playbackBase = tracking.optJSONObject("videostatsPlaybackUrl")?.optString("baseUrl")?.ifBlank { null }
+        val watchtimeBase = tracking.optJSONObject("videostatsWatchtimeUrl")?.optString("baseUrl")?.ifBlank { null }
+        val playbackUrl = playbackBase?.let { normalizeWatchTrackingUrl(it, "playback") }
+        val watchtimeUrl = watchtimeBase?.let { normalizeWatchTrackingUrl(it, "watchtime") }
+        if (playbackUrl == null || watchtimeUrl == null) {
+            Log.w("Yuno", "Watch history unavailable: YouTube did not return complete account-session tracking URLs")
+            return null
+        }
+
+        val playbackCpn = playbackUrl.toHttpUrlOrNull()?.queryParameter("cpn")?.takeIf { it.isNotBlank() }
+        val watchtimeCpn = watchtimeUrl.toHttpUrlOrNull()?.queryParameter("cpn")?.takeIf { it.isNotBlank() }
+        if (playbackCpn != null && watchtimeCpn != null && playbackCpn != watchtimeCpn) {
+            Log.w("Yuno", "Watch history unavailable: playback and watch-time sessions do not match")
+            return null
+        }
+        val sessionCpn = playbackCpn ?: watchtimeCpn ?: cpn
+        val lengthSeconds = response.optJSONObject("videoDetails")
+            ?.optString("lengthSeconds")?.toDoubleOrNull()
+
+        val initialPing = buildWatchTrackingUrl(
+            playbackUrl,
+            "playback",
+            buildMap {
+                put("ver", "2")
+                put("cpn", sessionCpn)
+                put("docid", videoId)
+                put("cmt", "0")
+                lengthSeconds?.let { put("len", formatSeconds(it)) }
+            },
+        ) ?: return null
+        ping(initialPing)
+        val sessionWatchtimeUrl = buildWatchTrackingUrl(
+            watchtimeUrl,
+            "watchtime",
+            mapOf("cpn" to sessionCpn, "docid" to videoId) +
+                (lengthSeconds?.let { mapOf("len" to formatSeconds(it)) } ?: emptyMap()),
+        ) ?: return null
+        return WatchSession(videoId, sessionWatchtimeUrl, sessionCpn, lengthSeconds)
     }
 
     /**
-     * Reports what was played since the last ping: the stretches of the video ([starts] →
-     * [ends], seconds), where playback is now ([positionSec]) and how long the session has
-     * run ([elapsedSec]). The same parameters the web player sends; YouTube's
-     * recommendations are built on this watch time.
+     * Reports only the media intervals actually played. Existing query parameters supplied
+     * by YouTube are preserved; missing values are appended once, never duplicated.
      */
     fun pingWatchtime(session: WatchSession, positionSec: Double, starts: List<Double>, ends: List<Double>, playing: Boolean, elapsedSec: Double, final: Boolean) {
-        fun f(x: Double) = String.format(java.util.Locale.US, "%.3f", x)
-        val rt = f(elapsedSec)
-        val query = buildString {
-            append("ver=2&cpn=").append(session.cpn)
-            append("&cmt=").append(f(positionSec))
-            append("&st=").append(starts.joinToString(",") { f(it) })
-            append("&et=").append(ends.joinToString(",") { f(it) })
-            append("&state=").append(if (playing) "playing" else "paused")
-            append("&rt=").append(rt).append("&rtn=").append(rt).append("&rti=").append(elapsedSec.toInt())
-            append("&lact=").append(Random.nextInt(800, 4000))
-            append("&volume=100&muted=0&fs=0&hl=en_US&cr=US&c=WEB&cver=").append(Account.clientVersion())
-            if (final) append("&final=1")
+        val rt = formatSeconds(elapsedSec)
+        val query = buildMap {
+            put("ver", "2")
+            put("cpn", session.cpn)
+            put("docid", session.videoId)
+            session.lengthSeconds?.let { put("len", formatSeconds(it)) }
+            put("cmt", formatSeconds(positionSec))
+            put("st", starts.joinToString(",") { formatSeconds(it) })
+            put("et", ends.joinToString(",") { formatSeconds(it) })
+            put("state", if (playing) "playing" else "paused")
+            put("rt", rt)
+            put("rtn", rt)
+            put("rti", elapsedSec.toInt().toString())
+            put("lact", Random.nextInt(800, 4000).toString())
+            put("volume", "100")
+            put("muted", "0")
+            put("fs", "0")
+            put("hl", "en_US")
+            put("cr", "US")
+            put("c", "WEB")
+            put("cver", Account.clientVersion())
+            if (final) put("final", "1")
         }
-        ping(session.watchtimeUrl, query)
+        val url = buildWatchTrackingUrl(session.watchtimeUrl, "watchtime", query)
+            ?: throw IOException("YouTube watch-time tracking session is incomplete")
+        ping(url)
     }
 
-    private fun ping(base: String, query: String) {
-        val request = Request.Builder().url(base + (if ('?' in base) "&" else "?") + query)
+    private fun ping(url: String) {
+        val auth = Account.authorization() ?: throw NotSignedInException()
+        val request = Request.Builder().url(url)
             .header("User-Agent", Net.USER_AGENT)
             .header("Cookie", Account.cookieHeader())
+            .header("Authorization", auth)
+            .header("X-Goog-AuthUser", "0")
+            .apply { Account.visitorData()?.let { header("X-Goog-Visitor-Id", it) } }
+            .header("Origin", Account.ORIGIN)
+            .header("X-Origin", Account.ORIGIN)
+            .header("X-Youtube-Client-Name", "1")
+            .header("X-Youtube-Client-Version", Account.clientVersion())
             .header("Referer", Account.ORIGIN + "/")
+            .header("Cache-Control", "no-cache")
             .build()
         Net.client.newCall(request).execute().use { r ->
             Account.absorbSetCookies(r.headers("Set-Cookie"))
