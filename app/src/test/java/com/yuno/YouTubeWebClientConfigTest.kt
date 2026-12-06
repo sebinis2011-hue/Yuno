@@ -2,6 +2,7 @@ package com.yuno
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class YouTubeWebClientConfigTest {
@@ -27,4 +28,23 @@ class YouTubeWebClientConfigTest {
         assertEquals("2.20261205.01.00", config?.clientVersion)
         assertNull(config?.visitorData)
     }
+    @Test
+    fun extractsOneConsistentCpnFromMediaUrls() {
+        val cpn = "AbCdEfGhIjKlMn_0"
+        assertEquals(cpn, extractPlaybackCpnFromStreamUrls(listOf(
+            "https://rr1.googlevideo.com/videoplayback?itag=137&cpn=$cpn",
+            "https://rr1.googlevideo.com/videoplayback?itag=140&cpn=$cpn",
+        )))
+    }
+
+    @Test
+    fun rejectsMissingOrConflictingMediaCpns() {
+        assertNull(extractPlaybackCpnFromStreamUrls(listOf("https://rr1.googlevideo.com/videoplayback?itag=137")))
+        assertNull(extractPlaybackCpnFromStreamUrls(listOf(
+            "https://rr1.googlevideo.com/videoplayback?cpn=AbCdEfGhIjKlMn_0",
+            "https://rr1.googlevideo.com/videoplayback?cpn=ZbCdEfGhIjKlMn_0",
+        )))
+        assertTrue(extractPlaybackCpnFromStreamUrls(emptyList()).isNullOrEmpty())
+    }
+
 }
