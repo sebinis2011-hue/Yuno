@@ -380,10 +380,10 @@ fun LibraryScreen(
     }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, signedIn) {
-        var initialResume = true
+        var skipInitialResume = !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                if (initialResume) initialResume = false
+                if (skipInitialResume) skipInitialResume = false
                 else if (signedIn) lib.history.refresh()
             }
         }
