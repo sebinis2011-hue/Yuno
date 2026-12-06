@@ -109,5 +109,11 @@
     <string name="lyrics_from_captions">Crear borrador desde los subtítulos actuales</string>
     <string name="lyrics_ocr_draft_title">Texto detectado en pantalla (borrador OCR)</string>
     <string name="lyrics_ocr_draft_save">Revisar y guardar el texto OCR en LRC</string>
+    <string name="lyrics_source_label">Fuente: %1$s</string>
+    <string name="lyrics_source_ocr">OCR de vídeo</string>
+    <string name="lyrics_source_whisper">Transcripción de audio Whisper</string>
+    <string name="lyrics_source_captions">Subtítulos de YouTube</string>
+    <string name="lyrics_source_mixed">Fuentes combinadas</string>
+    <string name="lyrics_source_manual">Archivo LRC importado</string>
 
 </resources>
