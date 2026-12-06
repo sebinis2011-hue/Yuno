@@ -43,6 +43,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+/** Local Yuno watches first, then the account's remote YouTube history; IDs are unique. */
+internal fun mergeHistoryVideos(local: List<VideoItem>, remote: List<VideoItem>): List<VideoItem> {
+    val merged = LinkedHashMap<String, VideoItem>(local.size + remote.size)
+    local.forEach { if (it.id.isNotBlank()) merged.putIfAbsent(it.id, it) }
+    remote.forEach { if (it.id.isNotBlank()) merged.putIfAbsent(it.id, it) }
+    return merged.values.toList()
+}
+
 /** A pageable list of videos (the account's home, subscriptions, history; a playlist; a channel's tab). */
 @Stable
 class FeedState(
