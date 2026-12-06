@@ -45,6 +45,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -327,7 +328,15 @@ private class WatchTimeReporter(private val player: ExoPlayer) : Player.Listener
         startedAt = android.os.SystemClock.elapsedRealtime()
         if (player.isPlaying) startStretch()
         io.execute {
-            val started = runCatching { InnerTube.startWatch(id) }
+            val info = StreamCache.get(id)
+            val streamUrls = info?.let {
+                it.videoOnlyStreams.map { stream -> stream.content } +
+                    it.audioStreams.map { stream -> stream.content } +
+                    it.videoStreams.map { stream -> stream.content }
+            }.orEmpty()
+            val mediaCpn = extractPlaybackCpnFromStreamUrls(streamUrls)
+            Log.d("YunoHistory", "Extracted media URL CPN present=${mediaCpn != null}; stream URL count=${streamUrls.size}")
+            val started = runCatching { InnerTube.startWatch(id, mediaCpn) }
                 .onFailure { Log.w("YunoHistory", "watch start failed", it) }.getOrNull()
             main.post { if (videoId == id) session = started }
         }
