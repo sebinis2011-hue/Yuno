@@ -618,7 +618,31 @@ object InnerTube {
         val body = if (next != null) JSONObject().put("continuation", next) else JSONObject().put("browseId", "FEsubscriptions")
         parseSubscriptionsFeed(post("browse", body))
     }
-    suspend fun history(next: String? = null) = browse("FEhistory", next)
+    suspend fun history(next: String? = null): FeedPage = withContext(Dispatchers.IO) {
+        Account.ensureClientConfigFresh()
+        val body = if (next != null) JSONObject().put("continuation", next)
+        else JSONObject().put("browseId", "FEhistory")
+        val root = post("browse", body)
+        val page = parseFeed(root)
+        val rendererCounts = linkedMapOf<String, Int>()
+        root.walk { key, _ ->
+            if (key in HISTORY_RENDERERS) rendererCounts[key] = (rendererCounts[key] ?: 0) + 1
+        }
+        Log.i(
+            "YunoHistory",
+            "Remote history response: continuation=${next != null}; videos=${page.videos.size}; " +
+                "hasMore=${page.next != null}; renderers=${rendererCounts.entries.joinToString(",") { "${it.key}:${it.value}" }}",
+        )
+        if (page.videos.isEmpty()) {
+            Log.w("YunoHistory", "Remote history returned no parsed videos; top-level keys=${root.keys().asSequence().sorted().joinToString(",")}")
+        }
+        page
+    }
+
+    private val HISTORY_RENDERERS = setOf(
+        "videoRenderer", "gridVideoRenderer", "compactVideoRenderer", "playlistVideoRenderer",
+        "lockupViewModel", "reelItemRenderer", "shortsLockupViewModel",
+    )
 
     /**
      * One page of search. Filters and sorting ride in [params] (Flow's `videoSearch`); paging rides
@@ -1358,6 +1382,8 @@ object InnerTube {
                 "lockupViewModel" -> if (obj.optString("contentType") == "LOCKUP_CONTENT_TYPE_VIDEO" && !isMembersOnly(obj) && (includeLive || !isLive(obj)) && !isMovie(obj)) {
                     parseLockup(obj)?.let { videos.putIfAbsent(it.id, it) }
                 }
+                "reelItemRenderer", "shortsLockupViewModel" ->
+                    parseShortLockup(obj)?.let { videos.putIfAbsent(it.id, it) }
                 // Only the feed's own "load more" item (old and new names); chip filters
                 // carry tokens too and must not be mistaken for the next page.
                 "continuationItemRenderer", "continuationItemViewModel" ->
@@ -1683,7 +1709,12 @@ object InnerTube {
      */
     private fun parseShortLockup(o: JSONObject): VideoItem? {
         val reel = o.optJSONObject("onTap")?.optJSONObject("innertubeCommand")?.optJSONObject("reelWatchEndpoint")
-        val id = (reel?.optString("videoId") ?: o.optString("videoId")).takeIf { it.length == 11 } ?: return null
+        val id = (
+            reel?.optString("videoId")
+                ?: o.optString("videoId").ifBlank {
+                    o.optString("entityId").removePrefix("shorts-shelf-item-")
+                }
+            ).takeIf { it.matches(Regex("[A-Za-z0-9_-]{11}")) } ?: return null
         val meta = o.optJSONObject("overlayMetadata")
         val title = meta?.optJSONObject("primaryText")?.optString("content")?.ifBlank { null } ?: o.text("headline") ?: return null
         val views = meta?.optJSONObject("secondaryText")?.optString("content")?.ifBlank { null } ?: o.text("viewCountText")
