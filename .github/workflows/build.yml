@@ -7,6 +7,7 @@ on:
       - feat/repeat-ryd-dearrow
       - feat/local-media-features
       - integration/main-sync-repeat-ryd-dearrow
+      - fix/watch-history-account-bound-tracking
       - fix/youtube-history-auth-headers
   pull_request:
     branches:
