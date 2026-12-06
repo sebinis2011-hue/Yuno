@@ -206,6 +206,34 @@ class YouTubeRefusedException(val code: Int) : IOException(
         else str(R.string.app_error_youtube_returned, code.toString())
 }
 
+/** Build the standard WEB InnerTube context while preserving endpoint-specific client fields. */
+internal fun buildWebClientContext(
+    clientVersion: String,
+    visitorData: String?,
+    existing: JSONObject? = null,
+): JSONObject {
+    val context = JSONObject(existing?.toString() ?: "{}")
+    val client = JSONObject(context.optJSONObject("client")?.toString() ?: "{}")
+        .put("clientName", "WEB")
+        .put("clientVersion", clientVersion)
+        .put("hl", "en")
+        .put("gl", "US")
+        .put("platform", "DESKTOP")
+        .put("utcOffsetMinutes", 0)
+    if (visitorData != null) client.put("visitorData", visitorData)
+    context.put("client", client)
+
+    val request = JSONObject(context.optJSONObject("request")?.toString() ?: "{}")
+    if (!request.has("internalExperimentFlags")) request.put("internalExperimentFlags", JSONArray())
+    if (!request.has("useSsl")) request.put("useSsl", true)
+    context.put("request", request)
+
+    val user = JSONObject(context.optJSONObject("user")?.toString() ?: "{}")
+    if (!user.has("lockedSafetyMode")) user.put("lockedSafetyMode", false)
+    context.put("user", user)
+    return context
+}
+
 /** The public WEB client configuration embedded in YouTube's homepage. */
 internal data class YouTubeWebClientConfig(val clientVersion: String, val visitorData: String?)
 
@@ -411,14 +439,10 @@ object InnerTube {
         val auth = if (anonymous) null else Account.authorization() ?: throw NotSignedInException()
         body.put(
             "context",
-            JSONObject().put(
-                "client",
-                JSONObject()
-                    .put("clientName", "WEB")
-                    .put("clientVersion", Account.clientVersion())
-                    .put("hl", "en")
-                    .put("gl", "US")
-                    .apply { Account.visitorData()?.let { put("visitorData", it) } },
+            buildWebClientContext(
+                Account.clientVersion(),
+                Account.visitorData(),
+                body.optJSONObject("context"),
             ),
         )
         val request = Request.Builder()
@@ -1248,7 +1272,13 @@ object InnerTube {
         Account.ensureClientConfigFresh()
         // This WEB tracking session must use its own nonce; NewPipe's stream client uses a separate CPN.
         val cpn = (1..16).map { CPN_ALPHABET[Random.nextInt(CPN_ALPHABET.length)] }.joinToString("")
-        val response = post("player", JSONObject().put("videoId", videoId).put("cpn", cpn))
+        val playerBody = JSONObject()
+            .put("videoId", videoId)
+            .put("cpn", cpn)
+            .put("contentCheckOk", true)
+            .put("racyCheckOk", true)
+            .put("context", JSONObject().put("client", JSONObject().put("clientScreen", "WATCH")))
+        val response = post("player", playerBody)
         val tracking = response.optJSONObject("playbackTracking") ?: run {
             Log.w("Yuno", "Watch history unavailable: player response has no playback tracking")
             return null
