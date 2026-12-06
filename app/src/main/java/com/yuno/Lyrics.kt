@@ -66,7 +66,7 @@ object LyricsStore {
         }
         if (additions.isEmpty()) return 0
         val merged = (oldCues + additions).sortedBy { it.startMs }
-        write(videoId, LrcFormatter.format(merged), language, mergeSource(source(videoId), "whisper"))
+        write(videoId, LrcFormatter.format(merged), language, mergeSource(source(videoId).takeIf { previous != null }, "whisper"))
         return additions.size
     }
 
@@ -237,7 +237,7 @@ class LyricsState(private val scope: CoroutineScope) {
         sourceLanguageTag = normalized
         if (normalized.matches(Regex("[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*"))) {
             videoId?.let { id ->
-                LyricsStore.read(id)?.first?.let { saved -> LyricsStore.write(id, saved, normalized) }
+                LyricsStore.read(id)?.first?.let { saved -> LyricsStore.write(id, saved, normalized, LyricsStore.source(id)) }
             }
         }
     }
