@@ -282,9 +282,13 @@ object Account {
         s.get(KEY_COOKIES)?.let { parseCookieHeader(it, cookies) }
         s.get(KEY_CLIENT_VERSION)?.let { clientVersion = it }
         visitorData = s.get(KEY_VISITOR)
-        clientLanguage = s.get(KEY_CLIENT_LANGUAGE) ?: clientLanguage
-        clientCountry = s.get(KEY_CLIENT_COUNTRY) ?: clientCountry
-        clientConfigFetchedAtMs = s.get(KEY_CLIENT_CONFIG_FETCHED_AT)?.toLongOrNull() ?: 0L
+        val savedLanguage = s.get(KEY_CLIENT_LANGUAGE)
+        val savedCountry = s.get(KEY_CLIENT_COUNTRY)
+        clientLanguage = savedLanguage ?: clientLanguage
+        clientCountry = savedCountry ?: clientCountry
+        clientConfigFetchedAtMs = if (savedLanguage != null && savedCountry != null) {
+            s.get(KEY_CLIENT_CONFIG_FETCHED_AT)?.toLongOrNull() ?: 0L
+        } else 0L
         val name = s.get(KEY_NAME)
         if (name != null && cookies.containsKey("SAPISID")) {
             profile = Profile(name, s.get(KEY_HANDLE), s.get(KEY_AVATAR))
