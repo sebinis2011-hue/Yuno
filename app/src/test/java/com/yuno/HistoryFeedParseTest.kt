@@ -10,7 +10,7 @@ class HistoryFeedParseTest {
     fun parsesLegacyModernAndShortHistoryItems() {
         val root = JSONObject(
             """{
-              "contents":{"twoColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
+              "contents":[
                 {"itemSectionRenderer":{"contents":[
                   {"videoRenderer":{"videoId":"abcdefghijk","title":{"simpleText":"Legacy watched"}}},
                   {"richItemRenderer":{"content":{"lockupViewModel":{
@@ -21,7 +21,7 @@ class HistoryFeedParseTest {
                   {"shortsLockupViewModel":{"entityId":"shorts-shelf-item-shorts00001","overlayMetadata":{"primaryText":{"content":"New short"}}}}
                 ]}},
                 {"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"history-next"}}}}
-              ]}}}]}}
+              ]
             }""",
         )
 
