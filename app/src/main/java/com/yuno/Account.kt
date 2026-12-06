@@ -183,7 +183,9 @@ internal fun buildWatchTrackingUrl(baseUrl: String, endpoint: String, params: Ma
     val url = normalized.toHttpUrlOrNull() ?: return null
     val builder = url.newBuilder()
     params.forEach { (name, value) ->
-        if (url.queryParameter(name) == null) builder.addQueryParameter(name, value)
+        if (url.queryParameter(name).isNullOrBlank()) {
+            builder.removeAllQueryParameters(name).addQueryParameter(name, value)
+        }
     }
     return builder.build().toString()
 }
@@ -1203,8 +1205,8 @@ object InnerTube {
             return null
         }
 
-        val playbackCpn = playbackUrl.toHttpUrlOrNull()?.queryParameter("cpn")
-        val watchtimeCpn = watchtimeUrl.toHttpUrlOrNull()?.queryParameter("cpn")
+        val playbackCpn = playbackUrl.toHttpUrlOrNull()?.queryParameter("cpn")?.takeIf { it.isNotBlank() }
+        val watchtimeCpn = watchtimeUrl.toHttpUrlOrNull()?.queryParameter("cpn")?.takeIf { it.isNotBlank() }
         if (playbackCpn != null && watchtimeCpn != null && playbackCpn != watchtimeCpn) {
             Log.w("Yuno", "Watch history unavailable: playback and watch-time sessions do not match")
             return null
