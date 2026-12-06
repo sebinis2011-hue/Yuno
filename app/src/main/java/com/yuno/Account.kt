@@ -206,6 +206,17 @@ class YouTubeRefusedException(val code: Int) : IOException(
         else str(R.string.app_error_youtube_returned, code.toString())
 }
 
+/** The public WEB client configuration embedded in YouTube's homepage. */
+internal data class YouTubeWebClientConfig(val clientVersion: String, val visitorData: String?)
+
+internal fun parseYouTubeWebClientConfig(html: String): YouTubeWebClientConfig? {
+    val version = Regex("""["']INNERTUBE_CLIENT_VERSION["']\s*:\s*["']([^"']+)["']""")
+        .find(html)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() } ?: return null
+    val visitor = Regex("""["']VISITOR_DATA["']\s*:\s*["']([^"']+)["']""")
+        .find(html)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+    return YouTubeWebClientConfig(version, visitor)
+}
+
 /**
  * The signed-in Google session (user chose full sync, 2026-10-04).
  *
@@ -223,12 +234,14 @@ object Account {
     private val cookies = linkedMapOf<String, String>()
     private var clientVersion = FALLBACK_CLIENT_VERSION
     private var visitorData: String? = null
+    private var clientConfigFetchedAtMs = 0L
 
     fun init(context: Context) {
         val s = SecureStore(context, "account").also { store = it }
         s.get(KEY_COOKIES)?.let { parseCookieHeader(it, cookies) }
         s.get(KEY_CLIENT_VERSION)?.let { clientVersion = it }
         visitorData = s.get(KEY_VISITOR)
+        clientConfigFetchedAtMs = s.get(KEY_CLIENT_CONFIG_FETCHED_AT)?.toLongOrNull() ?: 0L
         val name = s.get(KEY_NAME)
         if (name != null && cookies.containsKey("SAPISID")) {
             profile = Profile(name, s.get(KEY_HANDLE), s.get(KEY_AVATAR))
@@ -278,21 +291,37 @@ object Account {
         android.webkit.CookieManager.getInstance().apply { removeAllCookies(null); flush() }
     }
 
-    /** youtube.com embeds the current web client version; requests with a stale one get odd results. */
-    private fun refreshClientConfig() {
-        runCatching {
+    /** Refresh the WEB client metadata from YouTube itself; never silently mark a stale fallback as fresh. */
+    private fun refreshClientConfig(): Boolean {
+        return runCatching {
             val request = Request.Builder().url("https://www.youtube.com/?hl=en")
                 .header("User-Agent", Net.USER_AGENT)
                 .apply { val cookie = cookieHeader(); if (cookie.isNotEmpty()) header("Cookie", cookie) }
                 .build()
-            Net.client.newCall(request).execute().use { r ->
-                absorbSetCookies(r.headers("Set-Cookie"))
-                val html = r.body?.string().orEmpty()
-                Regex("\"INNERTUBE_CLIENT_VERSION\":\"([^\"]+)\"").find(html)?.groupValues?.get(1)?.let { clientVersion = it }
-                Regex("\"VISITOR_DATA\":\"([^\"]+)\"").find(html)?.groupValues?.get(1)?.let { visitorData = it }
+            Net.client.newCall(request).execute().use { response ->
+                absorbSetCookies(response.headers("Set-Cookie"))
+                if (!response.isSuccessful) throw IOException("YouTube homepage returned HTTP ${response.code}")
+                val html = response.body?.string().orEmpty()
+                val config = parseYouTubeWebClientConfig(html)
+                    ?: throw IOException("YouTube homepage did not contain INNERTUBE_CLIENT_VERSION")
+                clientVersion = config.clientVersion
+                config.visitorData?.let { visitorData = it }
             }
             store?.put(KEY_CLIENT_VERSION, clientVersion)
             store?.put(KEY_VISITOR, visitorData)
+            clientConfigFetchedAtMs = System.currentTimeMillis()
+            store?.put(KEY_CLIENT_CONFIG_FETCHED_AT, clientConfigFetchedAtMs.toString())
+            true
+        }.onFailure {
+            Log.w("YunoAccount", "Could not refresh YouTube WEB client configuration; retaining last known values", it)
+        }.getOrDefault(false)
+    }
+
+    /** Playback sessions refresh at most once per six hours, and retry immediately if no config was stored. */
+    internal fun ensureClientConfigFresh() {
+        val now = System.currentTimeMillis()
+        if (clientConfigFetchedAtMs == 0L || now - clientConfigFetchedAtMs >= CLIENT_CONFIG_REFRESH_MS) {
+            refreshClientConfig()
         }
     }
 
@@ -358,6 +387,8 @@ object Account {
     private const val KEY_COOKIES = "cookies"
     private const val KEY_CLIENT_VERSION = "client_version"
     private const val KEY_VISITOR = "visitor"
+    private const val KEY_CLIENT_CONFIG_FETCHED_AT = "client_config_fetched_at"
+    private const val CLIENT_CONFIG_REFRESH_MS = 6L * 60L * 60L * 1000L
     private const val KEY_NAME = "name"
     private const val KEY_HANDLE = "handle"
     private const val KEY_AVATAR = "avatar"
@@ -1190,6 +1221,7 @@ object InnerTube {
      * tracking data is deliberately not sent because HTTP 200 can still be ignored by YouTube.
      */
     fun startWatch(videoId: String): WatchSession? {
+        Account.ensureClientConfigFresh()
         val cpn = (1..16).map { CPN_ALPHABET[Random.nextInt(CPN_ALPHABET.length)] }.joinToString("")
         val response = post("player", JSONObject().put("videoId", videoId).put("cpn", cpn))
         val tracking = response.optJSONObject("playbackTracking") ?: run {
@@ -1215,6 +1247,7 @@ object InnerTube {
         val lengthSeconds = response.optJSONObject("videoDetails")
             ?.optString("lengthSeconds")?.toDoubleOrNull()
 
+        Log.d("YunoHistory", "WEB playback session created; tracking URLs contain ei/vm/of and CPN=${playbackCpn != null || watchtimeCpn != null}")
         val initialPing = buildWatchTrackingUrl(
             playbackUrl,
             "playback",
@@ -1286,7 +1319,8 @@ object InnerTube {
             .build()
         Net.client.newCall(request).execute().use { r ->
             Account.absorbSetCookies(r.headers("Set-Cookie"))
-            if (!r.isSuccessful) throw IOException("stats ping ${r.code}")
+            if (!r.isSuccessful) throw IOException("YouTube stats endpoint returned HTTP ${r.code}")
+            Log.d("YunoHistory", "YouTube stats ping accepted HTTP ${r.code}; account history still requires device verification")
         }
     }
 
