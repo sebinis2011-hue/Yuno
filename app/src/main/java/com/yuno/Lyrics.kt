@@ -91,8 +91,7 @@ object LyricsStore {
         val previous = read(videoId)
         val language = previous?.second ?: languageTag
         val old = previous?.first?.let(LrcParser::parse).orEmpty()
-        val known = old.mapTo(HashSet()) { it.startMs to it.text.trim() }
-        val additions = draft.filter { cue -> cue.text.isNotBlank() && known.add(cue.startMs to cue.text.trim()) }
+        val additions = mergeOcrDraftCues(old, draft)
         if (additions.isNotEmpty()) {
             write(videoId, LrcFormatter.format((old + additions).sortedBy { it.startMs }), language,
                 mergeSource(source(videoId).takeIf { previous != null }, "ocr"))
