@@ -736,6 +736,14 @@ fun LyricsPanel(state: PlayerState, partialTop: Dp, onClose: () -> Unit) {
                             .onFailure { Toast.makeText(context, it.message ?: context.getString(R.string.lyrics_import_error), Toast.LENGTH_LONG).show() }
                     }) { Text(stringResource(R.string.lyrics_ocr_draft_save)) }
                 }
+                val sourceName = when (lyrics.source) {
+                    "ocr" -> stringResource(R.string.lyrics_source_ocr)
+                    "whisper" -> stringResource(R.string.lyrics_source_whisper)
+                    "captions" -> stringResource(R.string.lyrics_source_captions)
+                    "mixed" -> stringResource(R.string.lyrics_source_mixed)
+                    else -> stringResource(R.string.lyrics_source_manual)
+                }
+                Text(stringResource(R.string.lyrics_source_label, sourceName), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(stringResource(R.string.lyrics_source_language), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
