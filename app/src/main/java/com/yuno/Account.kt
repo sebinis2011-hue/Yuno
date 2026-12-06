@@ -615,7 +615,7 @@ object InnerTube {
         val body = if (next != null) JSONObject().put("continuation", next)
         else JSONObject().put("browseId", "FEhistory")
         val root = post("browse", body)
-        val page = parseFeed(root)
+        val page = parseHistoryFeed(root)
         val rendererCounts = linkedMapOf<String, Int>()
         root.walk { key, _ ->
             if (key in HISTORY_RENDERERS) rendererCounts[key] = (rendererCounts[key] ?: 0) + 1
@@ -1372,8 +1372,6 @@ object InnerTube {
                 "lockupViewModel" -> if (obj.optString("contentType") == "LOCKUP_CONTENT_TYPE_VIDEO" && !isMembersOnly(obj) && (includeLive || !isLive(obj)) && !isMovie(obj)) {
                     parseLockup(obj)?.let { videos.putIfAbsent(it.id, it) }
                 }
-                "reelItemRenderer", "shortsLockupViewModel" ->
-                    parseShortLockup(obj)?.let { videos.putIfAbsent(it.id, it) }
                 // Only the feed's own "load more" item (old and new names); chip filters
                 // carry tokens too and must not be mistaken for the next page.
                 "continuationItemRenderer", "continuationItemViewModel" ->
@@ -1381,6 +1379,19 @@ object InnerTube {
             }
         }
         return FeedPage(videos.values.toList(), next)
+    }
+
+    /** History can contain Shorts renderers that ordinary feeds intentionally leave as shelves. */
+    internal fun parseHistoryFeed(root: JSONObject): FeedPage {
+        val page = parseFeed(root)
+        val videos = LinkedHashMap<String, VideoItem>()
+        page.videos.forEach { videos.putIfAbsent(it.id, it) }
+        root.walk { key, obj ->
+            if (key == "reelItemRenderer" || key == "shortsLockupViewModel") {
+                parseShortLockup(obj)?.let { videos.putIfAbsent(it.id, it) }
+            }
+        }
+        return page.copy(videos = videos.values.toList())
     }
 
     /**
