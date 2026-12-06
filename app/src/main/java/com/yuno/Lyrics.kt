@@ -126,10 +126,10 @@ internal fun mergeOcrDraftCues(existing: List<CaptionCue>, incoming: List<Captio
     val known = existing.toMutableList()
     val additions = ArrayList<CaptionCue>()
     for (cue in incoming.sortedBy { it.startMs }) {
-        val normalized = cue.text.replace(Regex("\\\\s+"), " ").trim().lowercase(Locale.ROOT)
+        val normalized = cue.text.replace(Regex("\\s+"), " ").trim().lowercase(Locale.ROOT)
         if (normalized.isBlank()) continue
         val duplicate = known.any { old ->
-            old.text.replace(Regex("\\\\s+"), " ").trim().lowercase(Locale.ROOT) == normalized &&
+            old.text.replace(Regex("\\s+"), " ").trim().lowercase(Locale.ROOT) == normalized &&
                 kotlin.math.abs(old.startMs - cue.startMs) <= windowMs
         }
         if (!duplicate) { additions += cue; known += cue }
