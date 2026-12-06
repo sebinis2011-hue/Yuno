@@ -206,14 +206,6 @@ class YouTubeRefusedException(val code: Int) : IOException(
         else str(R.string.app_error_youtube_returned, code.toString())
 }
 
-/** Use the CPN attached to the actual extracted media URL when NewPipe provides one. */
-internal fun extractPlaybackCpnFromStreamUrls(urls: List<String>): String? {
-    val cpns = urls.mapNotNull { url ->
-        url.toHttpUrlOrNull()?.queryParameter("cpn")?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{16}")) }
-    }.distinct()
-    return cpns.singleOrNull()
-}
-
 /** The public WEB client configuration embedded in YouTube's homepage. */
 internal data class YouTubeWebClientConfig(val clientVersion: String, val visitorData: String?)
 
@@ -1252,10 +1244,10 @@ object InnerTube {
      * both stats endpoints. Only account-session URLs are accepted; anonymous or incomplete
      * tracking data is deliberately not sent because HTTP 200 can still be ignored by YouTube.
      */
-    fun startWatch(videoId: String, mediaCpn: String? = null): WatchSession? {
+    fun startWatch(videoId: String): WatchSession? {
         Account.ensureClientConfigFresh()
-        val cpn = mediaCpn?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{16}")) }
-            ?: (1..16).map { CPN_ALPHABET[Random.nextInt(CPN_ALPHABET.length)] }.joinToString("")
+        // This WEB tracking session must use its own nonce; NewPipe's stream client uses a separate CPN.
+        val cpn = (1..16).map { CPN_ALPHABET[Random.nextInt(CPN_ALPHABET.length)] }.joinToString("")
         val response = post("player", JSONObject().put("videoId", videoId).put("cpn", cpn))
         val tracking = response.optJSONObject("playbackTracking") ?: run {
             Log.w("Yuno", "Watch history unavailable: player response has no playback tracking")
@@ -1277,14 +1269,10 @@ object InnerTube {
             return null
         }
         val sessionCpn = playbackCpn ?: watchtimeCpn ?: cpn
-        if (mediaCpn != null && sessionCpn != mediaCpn) {
-            Log.w("YunoHistory", "Watch history unavailable: YouTube tracking CPN does not match the media playback CPN")
-            return null
-        }
         val lengthSeconds = response.optJSONObject("videoDetails")
             ?.optString("lengthSeconds")?.toDoubleOrNull()
 
-        Log.d("YunoHistory", "WEB playback session created; tracking URLs contain ei/vm/of and mediaCPN=${mediaCpn != null}; trackingCPN=${playbackCpn != null || watchtimeCpn != null}")
+        Log.d("YunoHistory", "WEB playback session created; tracking URLs contain ei/vm/of and serverCPN=${playbackCpn != null || watchtimeCpn != null}")
         val initialPing = buildWatchTrackingUrl(
             playbackUrl,
             "playback",
