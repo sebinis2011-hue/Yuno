@@ -107,5 +107,7 @@
     <string name="lyrics_original">Original</string>
     <string name="lyrics_delete">Delete</string>
     <string name="lyrics_from_captions">Create draft from current subtitles</string>
+    <string name="lyrics_ocr_draft_title">Detected on-screen text (OCR draft)</string>
+    <string name="lyrics_ocr_draft_save">Review and save OCR text to LRC</string>
 
 </resources>
