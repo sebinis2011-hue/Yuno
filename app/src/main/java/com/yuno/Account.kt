@@ -1228,9 +1228,9 @@ object InnerTube {
      * both stats endpoints. Only account-session URLs are accepted; anonymous or incomplete
      * tracking data is deliberately not sent because HTTP 200 can still be ignored by YouTube.
      */
-    fun startWatch(videoId: String, playbackCpn: String? = null): WatchSession? {
+    fun startWatch(videoId: String, mediaCpn: String? = null): WatchSession? {
         Account.ensureClientConfigFresh()
-        val cpn = playbackCpn?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{16}")) }
+        val cpn = mediaCpn?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{16}")) }
             ?: (1..16).map { CPN_ALPHABET[Random.nextInt(CPN_ALPHABET.length)] }.joinToString("")
         val response = post("player", JSONObject().put("videoId", videoId).put("cpn", cpn))
         val tracking = response.optJSONObject("playbackTracking") ?: run {
@@ -1253,14 +1253,14 @@ object InnerTube {
             return null
         }
         val sessionCpn = playbackCpn ?: watchtimeCpn ?: cpn
-        if (playbackCpn != null && sessionCpn != playbackCpn) {
+        if (mediaCpn != null && sessionCpn != mediaCpn) {
             Log.w("YunoHistory", "Watch history unavailable: YouTube tracking CPN does not match the media playback CPN")
             return null
         }
         val lengthSeconds = response.optJSONObject("videoDetails")
             ?.optString("lengthSeconds")?.toDoubleOrNull()
 
-        Log.d("YunoHistory", "WEB playback session created; tracking URLs contain ei/vm/of and CPN=${playbackCpn != null || watchtimeCpn != null}")
+        Log.d("YunoHistory", "WEB playback session created; tracking URLs contain ei/vm/of and mediaCPN=${mediaCpn != null}; trackingCPN=${playbackCpn != null || watchtimeCpn != null}")
         val initialPing = buildWatchTrackingUrl(
             playbackUrl,
             "playback",
