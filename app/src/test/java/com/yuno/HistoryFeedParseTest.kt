@@ -25,7 +25,7 @@ class HistoryFeedParseTest {
             }""",
         )
 
-        val page = InnerTube.parseFeed(root)
+        val page = InnerTube.parseHistoryFeed(root)
 
         assertEquals(
             listOf("abcdefghijk", "lockup00001", "reelshort01", "shorts00001"),
