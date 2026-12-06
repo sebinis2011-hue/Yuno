@@ -107,5 +107,7 @@
     <string name="lyrics_original">Original</string>
     <string name="lyrics_delete">Eliminar</string>
     <string name="lyrics_from_captions">Crear borrador desde los subtítulos actuales</string>
+    <string name="lyrics_ocr_draft_title">Texto detectado en pantalla (borrador OCR)</string>
+    <string name="lyrics_ocr_draft_save">Revisar y guardar el texto OCR en LRC</string>
 
 </resources>
