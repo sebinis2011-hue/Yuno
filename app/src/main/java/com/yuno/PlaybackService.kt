@@ -337,7 +337,17 @@ private class WatchTimeReporter(private val player: ExoPlayer) : Player.Listener
             Log.d("YunoHistory", "Extracted media URL CPN present=${mediaCpn != null}; stream URL count=${streamUrls.size}")
             val started = runCatching { InnerTube.startWatch(id, mediaCpn) }
                 .onFailure { Log.w("YunoHistory", "watch start failed", it) }.getOrNull()
-            main.post { if (videoId == id) session = started }
+            main.post {
+                if (videoId == id) {
+                    session = started
+                    if (started != null) {
+                        Log.i("YunoHistory", "Playback tracking session ready; bufferedIntervals=${starts.size}")
+                        if (starts.isNotEmpty()) send(playing = player.isPlaying, final = false)
+                    } else {
+                        Log.w("YunoHistory", "Playback tracking session unavailable for this video")
+                    }
+                }
+            }
         }
     }
 
