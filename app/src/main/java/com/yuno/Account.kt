@@ -211,13 +211,15 @@ internal fun buildWebClientContext(
     clientVersion: String,
     visitorData: String?,
     existing: JSONObject? = null,
+    language: String = "en",
+    country: String = "US",
 ): JSONObject {
     val context = JSONObject(existing?.toString() ?: "{}")
     val client = JSONObject(context.optJSONObject("client")?.toString() ?: "{}")
         .put("clientName", "WEB")
         .put("clientVersion", clientVersion)
-        .put("hl", "en")
-        .put("gl", "US")
+        .put("hl", language)
+        .put("gl", country)
         .put("platform", "DESKTOP")
         .put("utcOffsetMinutes", 0)
     if (visitorData != null) client.put("visitorData", visitorData)
@@ -235,14 +237,23 @@ internal fun buildWebClientContext(
 }
 
 /** The public WEB client configuration embedded in YouTube's homepage. */
-internal data class YouTubeWebClientConfig(val clientVersion: String, val visitorData: String?)
+internal data class YouTubeWebClientConfig(
+    val clientVersion: String,
+    val visitorData: String?,
+    val language: String?,
+    val country: String?,
+)
 
 internal fun parseYouTubeWebClientConfig(html: String): YouTubeWebClientConfig? {
     val version = Regex("""["']INNERTUBE_CLIENT_VERSION["']\s*:\s*["']([^"']+)["']""")
         .find(html)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() } ?: return null
     val visitor = Regex("""["']VISITOR_DATA["']\s*:\s*["']([^"']+)["']""")
         .find(html)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
-    return YouTubeWebClientConfig(version, visitor)
+    val language = Regex("""["']HL["']\s*:\s*["']([^"']+)["']""")
+        .find(html)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+    val country = Regex("""["']GL["']\s*:\s*["']([^"']+)["']""")
+        .find(html)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+    return YouTubeWebClientConfig(version, visitor, language, country)
 }
 
 /**
@@ -262,6 +273,8 @@ object Account {
     private val cookies = linkedMapOf<String, String>()
     private var clientVersion = FALLBACK_CLIENT_VERSION
     private var visitorData: String? = null
+    private var clientLanguage = "en"
+    private var clientCountry = "US"
     private var clientConfigFetchedAtMs = 0L
 
     fun init(context: Context) {
@@ -269,6 +282,8 @@ object Account {
         s.get(KEY_COOKIES)?.let { parseCookieHeader(it, cookies) }
         s.get(KEY_CLIENT_VERSION)?.let { clientVersion = it }
         visitorData = s.get(KEY_VISITOR)
+        clientLanguage = s.get(KEY_CLIENT_LANGUAGE) ?: clientLanguage
+        clientCountry = s.get(KEY_CLIENT_COUNTRY) ?: clientCountry
         clientConfigFetchedAtMs = s.get(KEY_CLIENT_CONFIG_FETCHED_AT)?.toLongOrNull() ?: 0L
         val name = s.get(KEY_NAME)
         if (name != null && cookies.containsKey("SAPISID")) {
@@ -322,7 +337,7 @@ object Account {
     /** Refresh the WEB client metadata from YouTube itself; never silently mark a stale fallback as fresh. */
     private fun refreshClientConfig(): Boolean {
         return runCatching {
-            val request = Request.Builder().url("https://www.youtube.com/?hl=en")
+            val request = Request.Builder().url("https://www.youtube.com/?hl=$clientLanguage")
                 .header("User-Agent", Net.USER_AGENT)
                 .apply { val cookie = cookieHeader(); if (cookie.isNotEmpty()) header("Cookie", cookie) }
                 .build()
@@ -334,9 +349,13 @@ object Account {
                     ?: throw IOException("YouTube homepage did not contain INNERTUBE_CLIENT_VERSION")
                 clientVersion = config.clientVersion
                 config.visitorData?.let { visitorData = it }
+                config.language?.let { clientLanguage = it }
+                config.country?.let { clientCountry = it }
             }
             store?.put(KEY_CLIENT_VERSION, clientVersion)
             store?.put(KEY_VISITOR, visitorData)
+            store?.put(KEY_CLIENT_LANGUAGE, clientLanguage)
+            store?.put(KEY_CLIENT_COUNTRY, clientCountry)
             clientConfigFetchedAtMs = System.currentTimeMillis()
             store?.put(KEY_CLIENT_CONFIG_FETCHED_AT, clientConfigFetchedAtMs.toString())
             true
@@ -364,6 +383,8 @@ object Account {
 
     internal fun clientVersion() = clientVersion
     internal fun visitorData() = visitorData
+    internal fun clientLanguage() = clientLanguage
+    internal fun clientCountry() = clientCountry
 
     internal fun cookieHeader(): String = synchronized(cookies) { cookies.entries.joinToString("; ") { "${it.key}=${it.value}" } }
 
@@ -415,6 +436,8 @@ object Account {
     private const val KEY_COOKIES = "cookies"
     private const val KEY_CLIENT_VERSION = "client_version"
     private const val KEY_VISITOR = "visitor"
+    private const val KEY_CLIENT_LANGUAGE = "client_language"
+    private const val KEY_CLIENT_COUNTRY = "client_country"
     private const val KEY_CLIENT_CONFIG_FETCHED_AT = "client_config_fetched_at"
     private const val CLIENT_CONFIG_REFRESH_MS = 6L * 60L * 60L * 1000L
     private const val KEY_NAME = "name"
@@ -443,6 +466,8 @@ object InnerTube {
                 Account.clientVersion(),
                 Account.visitorData(),
                 body.optJSONObject("context"),
+                Account.clientLanguage(),
+                Account.clientCountry(),
             ),
         )
         val request = Request.Builder()
