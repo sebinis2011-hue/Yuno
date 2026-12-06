@@ -327,15 +327,7 @@ private class WatchTimeReporter(private val player: ExoPlayer) : Player.Listener
         startedAt = android.os.SystemClock.elapsedRealtime()
         if (player.isPlaying) startStretch()
         io.execute {
-            val info = StreamCache.get(id)
-            val streamUrls = info?.let {
-                it.videoOnlyStreams.map { stream -> stream.content } +
-                    it.audioStreams.map { stream -> stream.content } +
-                    it.videoStreams.map { stream -> stream.content }
-            }.orEmpty()
-            val mediaCpn = extractPlaybackCpnFromStreamUrls(streamUrls)
-            Log.d("YunoHistory", "Extracted media URL CPN present=${mediaCpn != null}; stream URL count=${streamUrls.size}")
-            val started = runCatching { InnerTube.startWatch(id, mediaCpn) }
+            val started = runCatching { InnerTube.startWatch(id) }
                 .onFailure { Log.w("YunoHistory", "watch start failed", it) }.getOrNull()
             main.post {
                 if (videoId == id) {
