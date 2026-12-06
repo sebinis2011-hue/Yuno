@@ -1253,6 +1253,10 @@ object InnerTube {
             return null
         }
         val sessionCpn = playbackCpn ?: watchtimeCpn ?: cpn
+        if (playbackCpn != null && sessionCpn != playbackCpn) {
+            Log.w("YunoHistory", "Watch history unavailable: YouTube tracking CPN does not match the media playback CPN")
+            return null
+        }
         val lengthSeconds = response.optJSONObject("videoDetails")
             ?.optString("lengthSeconds")?.toDoubleOrNull()
 
