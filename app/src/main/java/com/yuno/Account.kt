@@ -1292,6 +1292,7 @@ object InnerTube {
                 put("ver", "2")
                 put("cpn", sessionCpn)
                 put("docid", videoId)
+                put("el", "detailpage")
                 put("cmt", "0")
                 lengthSeconds?.let { put("len", formatSeconds(it)) }
             },
@@ -1316,6 +1317,7 @@ object InnerTube {
             put("ver", "2")
             put("cpn", session.cpn)
             put("docid", session.videoId)
+            put("el", "detailpage")
             session.lengthSeconds?.let { put("len", formatSeconds(it)) }
             put("cmt", formatSeconds(positionSec))
             put("st", starts.joinToString(",") { formatSeconds(it) })
