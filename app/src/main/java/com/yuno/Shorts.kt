@@ -299,6 +299,9 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
     private val brandingRetryAt = HashMap<String, Long>()
     private val brandingJobs = HashMap<String, Job>()
     private val watched = HashSet<String>()
+    private val historyInFlight = HashSet<String>()
+    private val historyRetryAt = HashMap<String, Long>()
+    private val historyLock = Any()
     /** Short notes ("Sign in to like Shorts."), shown by the app shell. */
     var onMessage: (String) -> Unit = {}
 
@@ -1010,12 +1013,39 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
         brandingRetryAt.keys.toList().filterNot(keep::contains).forEach(brandingRetryAt::remove)
     }
 
-    /** Watched Shorts join the account's history, as on YouTube (the start ping; no watch time). */
+    /** Watched Shorts use the Reel playback response, not the generic video /player route. */
     private fun joinHistory(id: String) {
-        if (!Account.signedIn || !watched.add(id)) return
-        scope.launch(Dispatchers.IO) {
-            runCatching { InnerTube.startWatch(id) }.onFailure { Log.w(TAG, "shorts: history for $id", it) }
+        if (!Account.signedIn || !YouTubeHistorySync.enabled) return
+        val shouldStart = synchronized(historyLock) {
+            val now = SystemClock.elapsedRealtime()
+            if (id in watched || id in historyInFlight || (historyRetryAt[id] ?: 0L) > now) {
+                false
+            } else {
+                historyInFlight.add(id)
+                true
+            }
         }
+        if (!shouldStart) return
+        scope.launch(Dispatchers.IO) {
+            val succeeded = runCatching { InnerTube.startShortWatch(id) }
+                .onFailure { Log.w("YunoHistory", "Short playback history request failed", it) }
+                .getOrDefault(false)
+            synchronized(historyLock) {
+                historyInFlight.remove(id)
+                if (succeeded) {
+                    watched.add(id)
+                    historyRetryAt.remove(id)
+                } else {
+                    // The feed tick runs every 150 ms. Back off failed starts rather than
+                    // permanently marking an unsent Short as watched or hammering InnerTube.
+                    historyRetryAt[id] = SystemClock.elapsedRealtime() + SHORT_HISTORY_RETRY_MS
+                }
+            }
+        }
+    }
+
+    private companion object {
+        const val SHORT_HISTORY_RETRY_MS = 30_000L
     }
 
     fun toggleLike() = setShortsLike(LikeStatus.Like)
