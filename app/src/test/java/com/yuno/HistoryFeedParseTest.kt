@@ -39,6 +39,32 @@ class HistoryFeedParseTest {
     }
 
     @Test
+    fun parsesShortsLockupsWithReelAndInlineWatchEndpoints() {
+        val root = JSONObject(
+            """{
+              "contents":[
+                {"shortsLockupViewModel":{
+                  "onTap":{"innertubeCommand":{"reelWatchEndpoint":{"videoId":"tapShort001"}}},
+                  "overlayMetadata":{"primaryText":{"content":"Reel endpoint short"}}
+                }},
+                {"shortsLockupViewModel":{
+                  "inlinePlayerData":{"onVisible":{"innertubeCommand":{"watchEndpoint":{"videoId":"inline00001"}}}},
+                  "overlayMetadata":{"primaryText":{"content":"Inline endpoint short"}}
+                }}
+              ]
+            }""",
+        )
+
+        val page = InnerTube.parseHistoryFeed(root)
+
+        assertEquals(listOf("tapShort001", "inline00001"), page.videos.map { it.id })
+        assertEquals(
+            listOf("Reel endpoint short", "Inline endpoint short"),
+            page.videos.map { it.title },
+        )
+    }
+
+    @Test
     fun historyRequestParserDoesNotNeedAnItemSectionWrapper() {
         val root = JSONObject("""{"contents":{"videoRenderer":{"videoId":"abcdefghijk","title":{"simpleText":"Watched"}}}}""")
         assertEquals(listOf("abcdefghijk"), InnerTube.parseFeed(root).videos.map { it.id })
