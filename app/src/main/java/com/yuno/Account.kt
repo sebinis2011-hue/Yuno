@@ -190,6 +190,36 @@ internal fun buildWatchTrackingUrl(baseUrl: String, endpoint: String, params: Ma
     return builder.build().toString()
 }
 
+/**
+ * Request shape used by the WEB ReelWatchEndpoint in YouTube.js. This is not a normal
+ * /player request: the player request is nested inside the reel-item-watch envelope.
+ */
+internal fun buildShortReelItemWatchRequest(videoId: String): JSONObject =
+    JSONObject()
+        .put("playerRequest", JSONObject().put("videoId", videoId))
+        .put("params", "CAUwAg%3D%3D")
+        .put("disablePlayerResponse", false)
+
+/**
+ * Build the playback stats URL used by Shorts' addToWatchHistory flow.
+ * This intentionally needs only the playback URL; Shorts' history start event does not
+ * require a watch-time URL. Server-issued session parameters are preserved.
+ */
+internal fun buildShortPlaybackHistoryUrl(baseUrl: String, cpn: String, clientVersion: String): String? =
+    buildWatchTrackingUrl(
+        baseUrl,
+        "playback",
+        mapOf(
+            "cpn" to cpn,
+            "fmt" to "251",
+            "rtn" to "0",
+            "rt" to "0",
+            "c" to "web",
+            "cbrver" to clientVersion,
+            "cver" to clientVersion,
+        ),
+    )
+
 private fun formatSeconds(value: Double): String = String.format(java.util.Locale.US, "%.3f", value)
 
 class NotSignedInException : IOException("Not signed in")
@@ -1355,6 +1385,38 @@ object InnerTube {
     }
 
     /**
+     * Registers a vertical Short using YouTube's Reel player response, then sends the same
+     * playback-history stats event used by YouTube.js MediaInfo.addToWatchHistory().
+     */
+    fun startShortWatch(videoId: String): Boolean {
+        Account.ensureClientConfigFresh()
+        val response = post("reel/reel_item_watch", buildShortReelItemWatchRequest(videoId))
+        // WEB ReelWatchEndpoint wraps the actual player response; tolerate a direct response too.
+        val playerResponse = response.optJSONObject("playerResponse") ?: response
+        val playbackBase = playerResponse.optJSONObject("playbackTracking")
+            ?.optJSONObject("videostatsPlaybackUrl")
+            ?.optString("baseUrl")
+            ?.ifBlank { null }
+            ?: run {
+                Log.w("YunoHistory", "Short history unavailable: reel response has no playback stats URL")
+                return false
+            }
+        val playbackUrl = normalizeWatchTrackingUrl(playbackBase, "playback") ?: run {
+            Log.w("YunoHistory", "Short history unavailable: playback stats URL is not account-bound")
+            return false
+        }
+        val cpn = playbackUrl.toHttpUrlOrNull()?.queryParameter("cpn")?.takeIf { it.isNotBlank() }
+            ?: (1..16).map { CPN_ALPHABET[Random.nextInt(CPN_ALPHABET.length)] }.joinToString("")
+        val historyPing = buildShortPlaybackHistoryUrl(playbackUrl, cpn, Account.clientVersion()) ?: run {
+            Log.w("YunoHistory", "Short history unavailable: could not build playback stats URL")
+            return false
+        }
+        ping(historyPing)
+        Log.i("YunoHistory", "Short playback history stats ping accepted; account visibility still requires FEhistory refresh")
+        return true
+    }
+
+    /**
      * Reports only the media intervals actually played. Existing query parameters supplied
      * by YouTube are preserved; missing values are appended once, never duplicated.
      */
@@ -1768,13 +1830,24 @@ object InnerTube {
      * `reelItemRenderer` {videoId, headline, viewCountText, thumbnail}.
      */
     private fun parseShortLockup(o: JSONObject): VideoItem? {
-        val reel = o.optJSONObject("onTap")?.optJSONObject("innertubeCommand")?.optJSONObject("reelWatchEndpoint")
-        val id = (
-            reel?.optString("videoId")
-                ?: o.optString("videoId").ifBlank {
-                    o.optString("entityId").removePrefix("shorts-shelf-item-")
-                }
-            ).takeIf { it.matches(Regex("[A-Za-z0-9_-]{11}")) } ?: return null
+        val reelId = o.optJSONObject("onTap")
+            ?.optJSONObject("innertubeCommand")
+            ?.optJSONObject("reelWatchEndpoint")
+            ?.optString("videoId")
+            ?.takeIf { it.isNotBlank() }
+        // Some current lockups expose only the inline-player's visible watch endpoint.
+        val inlineId = o.optJSONObject("inlinePlayerData")
+            ?.optJSONObject("onVisible")
+            ?.optJSONObject("innertubeCommand")
+            ?.optJSONObject("watchEndpoint")
+            ?.optString("videoId")
+            ?.takeIf { it.isNotBlank() }
+        val directId = o.optString("videoId").takeIf { it.isNotBlank() }
+        val entityId = o.optString("entityId")
+            .removePrefix("shorts-shelf-item-")
+            .takeIf { it.isNotBlank() }
+        val id = listOfNotNull(reelId, inlineId, directId, entityId)
+            .firstOrNull { it.matches(Regex("[A-Za-z0-9_-]{11}")) } ?: return null
         val meta = o.optJSONObject("overlayMetadata")
         val title = meta?.optJSONObject("primaryText")?.optString("content")?.ifBlank { null } ?: o.text("headline") ?: return null
         val views = meta?.optJSONObject("secondaryText")?.optString("content")?.ifBlank { null } ?: o.text("viewCountText")
