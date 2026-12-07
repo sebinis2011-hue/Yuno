@@ -95,8 +95,8 @@
     <string name="settings_audio_lyrics_line">Transcribe audio locally and append timed lines to this video. Singing recognition can be inaccurate.</string>
     <string name="settings_audio_sponsor_title">Detect sponsorship in audio</string>
     <string name="settings_audio_sponsor_line">Look for explicit sponsorship phrases in the local transcript. Suggestions never auto-skip.</string>
-    <string name="settings_video_ocr_title">Detect sponsorship text in video</string>
-    <string name="settings_video_ocr_line">Sample frames locally for on-screen sponsor labels. Frames and audio are not uploaded.</string>
+    <string name="settings_video_ocr_title">Read text from video frames (OCR)</string>
+    <string name="settings_video_ocr_line">Read visible subtitles, lyrics and sponsor labels locally. OCR text is saved as a reviewable draft; frames are never uploaded.</string>
 <string name="settings_repeat_one_title">Repeat current video</string>
     <string name="settings_repeat_one_line">Automatically restart this video when it ends, indefinitely</string>
     <string name="settings_ryd_title">Return YouTube Dislike</string>

@@ -190,6 +190,36 @@ internal fun buildWatchTrackingUrl(baseUrl: String, endpoint: String, params: Ma
     return builder.build().toString()
 }
 
+/**
+ * Request shape used by the WEB ReelWatchEndpoint in YouTube.js. This is not a normal
+ * /player request: the player request is nested inside the reel-item-watch envelope.
+ */
+internal fun buildShortReelItemWatchRequest(videoId: String): JSONObject =
+    JSONObject()
+        .put("playerRequest", JSONObject().put("videoId", videoId))
+        .put("params", "CAUwAg%3D%3D")
+        .put("disablePlayerResponse", false)
+
+/**
+ * Build the playback stats URL used by Shorts' addToWatchHistory flow.
+ * This intentionally needs only the playback URL; Shorts' history start event does not
+ * require a watch-time URL. Server-issued session parameters are preserved.
+ */
+internal fun buildShortPlaybackHistoryUrl(baseUrl: String, cpn: String, clientVersion: String): String? =
+    buildWatchTrackingUrl(
+        baseUrl,
+        "playback",
+        mapOf(
+            "cpn" to cpn,
+            "fmt" to "251",
+            "rtn" to "0",
+            "rt" to "0",
+            "c" to "web",
+            "cbrver" to clientVersion,
+            "cver" to clientVersion,
+        ),
+    )
+
 private fun formatSeconds(value: Double): String = String.format(java.util.Locale.US, "%.3f", value)
 
 class NotSignedInException : IOException("Not signed in")
@@ -204,6 +234,56 @@ class YouTubeRefusedException(val code: Int) : IOException(
     override fun getLocalizedMessage(): String =
         if (code == 401 || code == 403) str(R.string.app_error_session_rejected, code.toString())
         else str(R.string.app_error_youtube_returned, code.toString())
+}
+
+/** Build the standard WEB InnerTube context while preserving endpoint-specific client fields. */
+internal fun buildWebClientContext(
+    clientVersion: String,
+    visitorData: String?,
+    existing: JSONObject? = null,
+    language: String = "en",
+    country: String = "US",
+): JSONObject {
+    val context = JSONObject(existing?.toString() ?: "{}")
+    val client = JSONObject(context.optJSONObject("client")?.toString() ?: "{}")
+        .put("clientName", "WEB")
+        .put("clientVersion", clientVersion)
+        .put("hl", language)
+        .put("gl", country)
+        .put("platform", "DESKTOP")
+        .put("utcOffsetMinutes", 0)
+    if (visitorData != null) client.put("visitorData", visitorData)
+    context.put("client", client)
+
+    val request = JSONObject(context.optJSONObject("request")?.toString() ?: "{}")
+    if (!request.has("internalExperimentFlags")) request.put("internalExperimentFlags", JSONArray())
+    if (!request.has("useSsl")) request.put("useSsl", true)
+    context.put("request", request)
+
+    val user = JSONObject(context.optJSONObject("user")?.toString() ?: "{}")
+    if (!user.has("lockedSafetyMode")) user.put("lockedSafetyMode", false)
+    context.put("user", user)
+    return context
+}
+
+/** The public WEB client configuration embedded in YouTube's homepage. */
+internal data class YouTubeWebClientConfig(
+    val clientVersion: String,
+    val visitorData: String?,
+    val language: String?,
+    val country: String?,
+)
+
+internal fun parseYouTubeWebClientConfig(html: String): YouTubeWebClientConfig? {
+    val version = Regex("""["']INNERTUBE_CLIENT_VERSION["']\s*:\s*["']([^"']+)["']""")
+        .find(html)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() } ?: return null
+    val visitor = Regex("""["']VISITOR_DATA["']\s*:\s*["']([^"']+)["']""")
+        .find(html)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+    val language = Regex("""["']HL["']\s*:\s*["']([^"']+)["']""")
+        .find(html)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+    val country = Regex("""["']GL["']\s*:\s*["']([^"']+)["']""")
+        .find(html)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+    return YouTubeWebClientConfig(version, visitor, language, country)
 }
 
 /**
@@ -223,12 +303,22 @@ object Account {
     private val cookies = linkedMapOf<String, String>()
     private var clientVersion = FALLBACK_CLIENT_VERSION
     private var visitorData: String? = null
+    private var clientLanguage = "en"
+    private var clientCountry = "US"
+    private var clientConfigFetchedAtMs = 0L
 
     fun init(context: Context) {
         val s = SecureStore(context, "account").also { store = it }
         s.get(KEY_COOKIES)?.let { parseCookieHeader(it, cookies) }
         s.get(KEY_CLIENT_VERSION)?.let { clientVersion = it }
         visitorData = s.get(KEY_VISITOR)
+        val savedLanguage = s.get(KEY_CLIENT_LANGUAGE)
+        val savedCountry = s.get(KEY_CLIENT_COUNTRY)
+        clientLanguage = savedLanguage ?: clientLanguage
+        clientCountry = savedCountry ?: clientCountry
+        clientConfigFetchedAtMs = if (savedLanguage != null && savedCountry != null) {
+            s.get(KEY_CLIENT_CONFIG_FETCHED_AT)?.toLongOrNull() ?: 0L
+        } else 0L
         val name = s.get(KEY_NAME)
         if (name != null && cookies.containsKey("SAPISID")) {
             profile = Profile(name, s.get(KEY_HANDLE), s.get(KEY_AVATAR))
@@ -278,21 +368,41 @@ object Account {
         android.webkit.CookieManager.getInstance().apply { removeAllCookies(null); flush() }
     }
 
-    /** youtube.com embeds the current web client version; requests with a stale one get odd results. */
-    private fun refreshClientConfig() {
-        runCatching {
-            val request = Request.Builder().url("https://www.youtube.com/?hl=en")
+    /** Refresh the WEB client metadata from YouTube itself; never silently mark a stale fallback as fresh. */
+    private fun refreshClientConfig(): Boolean {
+        return runCatching {
+            val request = Request.Builder().url("https://www.youtube.com/?hl=$clientLanguage")
                 .header("User-Agent", Net.USER_AGENT)
                 .apply { val cookie = cookieHeader(); if (cookie.isNotEmpty()) header("Cookie", cookie) }
                 .build()
-            Net.client.newCall(request).execute().use { r ->
-                absorbSetCookies(r.headers("Set-Cookie"))
-                val html = r.body?.string().orEmpty()
-                Regex("\"INNERTUBE_CLIENT_VERSION\":\"([^\"]+)\"").find(html)?.groupValues?.get(1)?.let { clientVersion = it }
-                Regex("\"VISITOR_DATA\":\"([^\"]+)\"").find(html)?.groupValues?.get(1)?.let { visitorData = it }
+            Net.client.newCall(request).execute().use { response ->
+                absorbSetCookies(response.headers("Set-Cookie"))
+                if (!response.isSuccessful) throw IOException("YouTube homepage returned HTTP ${response.code}")
+                val html = response.body?.string().orEmpty()
+                val config = parseYouTubeWebClientConfig(html)
+                    ?: throw IOException("YouTube homepage did not contain INNERTUBE_CLIENT_VERSION")
+                clientVersion = config.clientVersion
+                config.visitorData?.let { visitorData = it }
+                config.language?.let { clientLanguage = it }
+                config.country?.let { clientCountry = it }
             }
             store?.put(KEY_CLIENT_VERSION, clientVersion)
             store?.put(KEY_VISITOR, visitorData)
+            store?.put(KEY_CLIENT_LANGUAGE, clientLanguage)
+            store?.put(KEY_CLIENT_COUNTRY, clientCountry)
+            clientConfigFetchedAtMs = System.currentTimeMillis()
+            store?.put(KEY_CLIENT_CONFIG_FETCHED_AT, clientConfigFetchedAtMs.toString())
+            true
+        }.onFailure {
+            Log.w("YunoAccount", "Could not refresh YouTube WEB client configuration; retaining last known values", it)
+        }.getOrDefault(false)
+    }
+
+    /** Playback sessions refresh at most once per six hours, and retry immediately if no config was stored. */
+    internal fun ensureClientConfigFresh() {
+        val now = System.currentTimeMillis()
+        if (clientConfigFetchedAtMs == 0L || now - clientConfigFetchedAtMs >= CLIENT_CONFIG_REFRESH_MS) {
+            refreshClientConfig()
         }
     }
 
@@ -307,6 +417,8 @@ object Account {
 
     internal fun clientVersion() = clientVersion
     internal fun visitorData() = visitorData
+    internal fun clientLanguage() = clientLanguage
+    internal fun clientCountry() = clientCountry
 
     internal fun cookieHeader(): String = synchronized(cookies) { cookies.entries.joinToString("; ") { "${it.key}=${it.value}" } }
 
@@ -358,6 +470,10 @@ object Account {
     private const val KEY_COOKIES = "cookies"
     private const val KEY_CLIENT_VERSION = "client_version"
     private const val KEY_VISITOR = "visitor"
+    private const val KEY_CLIENT_LANGUAGE = "client_language"
+    private const val KEY_CLIENT_COUNTRY = "client_country"
+    private const val KEY_CLIENT_CONFIG_FETCHED_AT = "client_config_fetched_at"
+    private const val CLIENT_CONFIG_REFRESH_MS = 6L * 60L * 60L * 1000L
     private const val KEY_NAME = "name"
     private const val KEY_HANDLE = "handle"
     private const val KEY_AVATAR = "avatar"
@@ -380,14 +496,12 @@ object InnerTube {
         val auth = if (anonymous) null else Account.authorization() ?: throw NotSignedInException()
         body.put(
             "context",
-            JSONObject().put(
-                "client",
-                JSONObject()
-                    .put("clientName", "WEB")
-                    .put("clientVersion", Account.clientVersion())
-                    .put("hl", "en")
-                    .put("gl", "US")
-                    .apply { Account.visitorData()?.let { put("visitorData", it) } },
+            buildWebClientContext(
+                Account.clientVersion(),
+                Account.visitorData(),
+                body.optJSONObject("context"),
+                Account.clientLanguage(),
+                Account.clientCountry(),
             ),
         )
         val request = Request.Builder()
@@ -579,7 +693,31 @@ object InnerTube {
         val body = if (next != null) JSONObject().put("continuation", next) else JSONObject().put("browseId", "FEsubscriptions")
         parseSubscriptionsFeed(post("browse", body))
     }
-    suspend fun history(next: String? = null) = browse("FEhistory", next)
+    suspend fun history(next: String? = null): FeedPage = withContext(Dispatchers.IO) {
+        Account.ensureClientConfigFresh()
+        val body = if (next != null) JSONObject().put("continuation", next)
+        else JSONObject().put("browseId", "FEhistory")
+        val root = post("browse", body)
+        val page = parseHistoryFeed(root)
+        val rendererCounts = linkedMapOf<String, Int>()
+        root.walk { key, _ ->
+            if (key in HISTORY_RENDERERS) rendererCounts[key] = (rendererCounts[key] ?: 0) + 1
+        }
+        Log.i(
+            "YunoHistory",
+            "Remote history response: continuation=${next != null}; videos=${page.videos.size}; " +
+                "hasMore=${page.next != null}; renderers=${rendererCounts.entries.joinToString(",") { "${it.key}:${it.value}" }}",
+        )
+        if (page.videos.isEmpty()) {
+            Log.w("YunoHistory", "Remote history returned no parsed videos; top-level keys=${root.keys().asSequence().sorted().joinToString(",")}")
+        }
+        page
+    }
+
+    private val HISTORY_RENDERERS = setOf(
+        "videoRenderer", "gridVideoRenderer", "compactVideoRenderer", "playlistVideoRenderer",
+        "lockupViewModel", "reelItemRenderer", "shortsLockupViewModel",
+    )
 
     /**
      * One page of search. Filters and sorting ride in [params] (Flow's `videoSearch`); paging rides
@@ -1190,8 +1328,16 @@ object InnerTube {
      * tracking data is deliberately not sent because HTTP 200 can still be ignored by YouTube.
      */
     fun startWatch(videoId: String): WatchSession? {
+        Account.ensureClientConfigFresh()
+        // This WEB tracking session must use its own nonce; NewPipe's stream client uses a separate CPN.
         val cpn = (1..16).map { CPN_ALPHABET[Random.nextInt(CPN_ALPHABET.length)] }.joinToString("")
-        val response = post("player", JSONObject().put("videoId", videoId).put("cpn", cpn))
+        val playerBody = JSONObject()
+            .put("videoId", videoId)
+            .put("cpn", cpn)
+            .put("contentCheckOk", true)
+            .put("racyCheckOk", true)
+            .put("context", JSONObject().put("client", JSONObject().put("clientScreen", "WATCH")))
+        val response = post("player", playerBody)
         val tracking = response.optJSONObject("playbackTracking") ?: run {
             Log.w("Yuno", "Watch history unavailable: player response has no playback tracking")
             return null
@@ -1215,6 +1361,7 @@ object InnerTube {
         val lengthSeconds = response.optJSONObject("videoDetails")
             ?.optString("lengthSeconds")?.toDoubleOrNull()
 
+        Log.d("YunoHistory", "WEB playback session created; tracking URLs contain ei/vm/of and serverCPN=${playbackCpn != null || watchtimeCpn != null}")
         val initialPing = buildWatchTrackingUrl(
             playbackUrl,
             "playback",
@@ -1222,6 +1369,7 @@ object InnerTube {
                 put("ver", "2")
                 put("cpn", sessionCpn)
                 put("docid", videoId)
+                put("el", "detailpage")
                 put("cmt", "0")
                 lengthSeconds?.let { put("len", formatSeconds(it)) }
             },
@@ -1237,6 +1385,38 @@ object InnerTube {
     }
 
     /**
+     * Registers a vertical Short using YouTube's Reel player response, then sends the same
+     * playback-history stats event used by YouTube.js MediaInfo.addToWatchHistory().
+     */
+    fun startShortWatch(videoId: String): Boolean {
+        Account.ensureClientConfigFresh()
+        val response = post("reel/reel_item_watch", buildShortReelItemWatchRequest(videoId))
+        // WEB ReelWatchEndpoint wraps the actual player response; tolerate a direct response too.
+        val playerResponse = response.optJSONObject("playerResponse") ?: response
+        val playbackBase = playerResponse.optJSONObject("playbackTracking")
+            ?.optJSONObject("videostatsPlaybackUrl")
+            ?.optString("baseUrl")
+            ?.ifBlank { null }
+            ?: run {
+                Log.w("YunoHistory", "Short history unavailable: reel response has no playback stats URL")
+                return false
+            }
+        val playbackUrl = normalizeWatchTrackingUrl(playbackBase, "playback") ?: run {
+            Log.w("YunoHistory", "Short history unavailable: playback stats URL is not account-bound")
+            return false
+        }
+        val cpn = playbackUrl.toHttpUrlOrNull()?.queryParameter("cpn")?.takeIf { it.isNotBlank() }
+            ?: (1..16).map { CPN_ALPHABET[Random.nextInt(CPN_ALPHABET.length)] }.joinToString("")
+        val historyPing = buildShortPlaybackHistoryUrl(playbackUrl, cpn, Account.clientVersion()) ?: run {
+            Log.w("YunoHistory", "Short history unavailable: could not build playback stats URL")
+            return false
+        }
+        ping(historyPing)
+        Log.i("YunoHistory", "Short playback history stats ping accepted; account visibility still requires FEhistory refresh")
+        return true
+    }
+
+    /**
      * Reports only the media intervals actually played. Existing query parameters supplied
      * by YouTube are preserved; missing values are appended once, never duplicated.
      */
@@ -1246,6 +1426,7 @@ object InnerTube {
             put("ver", "2")
             put("cpn", session.cpn)
             put("docid", session.videoId)
+            put("el", "detailpage")
             session.lengthSeconds?.let { put("len", formatSeconds(it)) }
             put("cmt", formatSeconds(positionSec))
             put("st", starts.joinToString(",") { formatSeconds(it) })
@@ -1286,7 +1467,8 @@ object InnerTube {
             .build()
         Net.client.newCall(request).execute().use { r ->
             Account.absorbSetCookies(r.headers("Set-Cookie"))
-            if (!r.isSuccessful) throw IOException("stats ping ${r.code}")
+            if (!r.isSuccessful) throw IOException("YouTube stats endpoint returned HTTP ${r.code}")
+            Log.d("YunoHistory", "YouTube stats ping accepted HTTP ${r.code}; account history still requires device verification")
         }
     }
 
@@ -1318,6 +1500,19 @@ object InnerTube {
             }
         }
         return FeedPage(videos.values.toList(), next)
+    }
+
+    /** History can contain Shorts renderers that ordinary feeds intentionally leave as shelves. */
+    internal fun parseHistoryFeed(root: JSONObject): FeedPage {
+        val page = parseFeed(root)
+        val videos = LinkedHashMap<String, VideoItem>()
+        page.videos.forEach { videos.putIfAbsent(it.id, it) }
+        root.walk { key, obj ->
+            if (key == "reelItemRenderer" || key == "shortsLockupViewModel") {
+                parseShortLockup(obj)?.let { videos.putIfAbsent(it.id, it) }
+            }
+        }
+        return page.copy(videos = videos.values.toList())
     }
 
     /**
@@ -1635,8 +1830,24 @@ object InnerTube {
      * `reelItemRenderer` {videoId, headline, viewCountText, thumbnail}.
      */
     private fun parseShortLockup(o: JSONObject): VideoItem? {
-        val reel = o.optJSONObject("onTap")?.optJSONObject("innertubeCommand")?.optJSONObject("reelWatchEndpoint")
-        val id = (reel?.optString("videoId") ?: o.optString("videoId")).takeIf { it.length == 11 } ?: return null
+        val reelId = o.optJSONObject("onTap")
+            ?.optJSONObject("innertubeCommand")
+            ?.optJSONObject("reelWatchEndpoint")
+            ?.optString("videoId")
+            ?.takeIf { it.isNotBlank() }
+        // Some current lockups expose only the inline-player's visible watch endpoint.
+        val inlineId = o.optJSONObject("inlinePlayerData")
+            ?.optJSONObject("onVisible")
+            ?.optJSONObject("innertubeCommand")
+            ?.optJSONObject("watchEndpoint")
+            ?.optString("videoId")
+            ?.takeIf { it.isNotBlank() }
+        val directId = o.optString("videoId").takeIf { it.isNotBlank() }
+        val entityId = o.optString("entityId")
+            .removePrefix("shorts-shelf-item-")
+            .takeIf { it.isNotBlank() }
+        val id = listOfNotNull(reelId, inlineId, directId, entityId)
+            .firstOrNull { it.matches(Regex("[A-Za-z0-9_-]{11}")) } ?: return null
         val meta = o.optJSONObject("overlayMetadata")
         val title = meta?.optJSONObject("primaryText")?.optString("content")?.ifBlank { null } ?: o.text("headline") ?: return null
         val views = meta?.optJSONObject("secondaryText")?.optString("content")?.ifBlank { null } ?: o.text("viewCountText")

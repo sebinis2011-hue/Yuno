@@ -701,6 +701,17 @@ fun LyricsPanel(state: PlayerState, partialTop: Dp, onClose: () -> Unit) {
         if (original.isNullOrEmpty()) {
             Column(Modifier.fillMaxWidth().padding(20.dp)) {
                 Text(stringResource(R.string.lyrics_empty), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+                if (lyrics.ocrDraft.isNotEmpty()) {
+                    Text(stringResource(R.string.lyrics_ocr_draft_title), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    lyrics.ocrDraft.take(6).forEach { cue ->
+                        Text("[${cue.startMs / 1000}s] ${cue.text}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                    }
+                    TextButton(onClick = {
+                        runCatching { lyrics.saveOcrDraft() }
+                            .onSuccess { sourceLanguage = lyrics.sourceLanguageTag }
+                            .onFailure { Toast.makeText(context, it.message ?: context.getString(R.string.lyrics_import_error), Toast.LENGTH_LONG).show() }
+                    }) { Text(stringResource(R.string.lyrics_ocr_draft_save)) }
+                }
                 Spacer(Modifier.height(12.dp))
                 val subtitleDraft = state.captions.cues.orEmpty()
                 if (subtitleDraft.isNotEmpty()) {
@@ -714,6 +725,25 @@ fun LyricsPanel(state: PlayerState, partialTop: Dp, onClose: () -> Unit) {
             }
         } else {
             Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+                if (lyrics.ocrDraft.isNotEmpty()) {
+                    Text(stringResource(R.string.lyrics_ocr_draft_title), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    lyrics.ocrDraft.take(3).forEach { cue ->
+                        Text("[${cue.startMs / 1000}s] ${cue.text}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                    }
+                    TextButton(onClick = {
+                        runCatching { lyrics.saveOcrDraft() }
+                            .onSuccess { sourceLanguage = lyrics.sourceLanguageTag }
+                            .onFailure { Toast.makeText(context, it.message ?: context.getString(R.string.lyrics_import_error), Toast.LENGTH_LONG).show() }
+                    }) { Text(stringResource(R.string.lyrics_ocr_draft_save)) }
+                }
+                val sourceName = when (lyrics.source) {
+                    "ocr" -> stringResource(R.string.lyrics_source_ocr)
+                    "whisper" -> stringResource(R.string.lyrics_source_whisper)
+                    "captions" -> stringResource(R.string.lyrics_source_captions)
+                    "mixed" -> stringResource(R.string.lyrics_source_mixed)
+                    else -> stringResource(R.string.lyrics_source_manual)
+                }
+                Text(stringResource(R.string.lyrics_source_label, sourceName), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(stringResource(R.string.lyrics_source_language), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)

@@ -107,5 +107,13 @@
     <string name="lyrics_original">Original</string>
     <string name="lyrics_delete">Delete</string>
     <string name="lyrics_from_captions">Create draft from current subtitles</string>
+    <string name="lyrics_ocr_draft_title">Detected on-screen text (OCR draft)</string>
+    <string name="lyrics_ocr_draft_save">Review and save OCR text to LRC</string>
+    <string name="lyrics_source_label">Source: %1$s</string>
+    <string name="lyrics_source_ocr">Video OCR</string>
+    <string name="lyrics_source_whisper">Whisper audio transcription</string>
+    <string name="lyrics_source_captions">YouTube subtitles</string>
+    <string name="lyrics_source_mixed">Mixed sources</string>
+    <string name="lyrics_source_manual">Imported LRC</string>
 
 </resources>

@@ -328,8 +328,18 @@ private class WatchTimeReporter(private val player: ExoPlayer) : Player.Listener
         if (player.isPlaying) startStretch()
         io.execute {
             val started = runCatching { InnerTube.startWatch(id) }
-                .onFailure { Log.w("Yuno", "watch start for $id", it) }.getOrNull()
-            main.post { if (videoId == id) session = started }
+                .onFailure { Log.w("YunoHistory", "watch start failed", it) }.getOrNull()
+            main.post {
+                if (videoId == id) {
+                    session = started
+                    if (started != null) {
+                        Log.i("YunoHistory", "Playback tracking session ready; bufferedIntervals=${starts.size}")
+                        if (starts.isNotEmpty()) send(playing = player.isPlaying, final = false)
+                    } else {
+                        Log.w("YunoHistory", "Playback tracking session unavailable for this video")
+                    }
+                }
+            }
         }
     }
 
@@ -413,7 +423,7 @@ private class WatchTimeReporter(private val player: ExoPlayer) : Player.Listener
         starts.clear(); ends.clear()
         io.execute {
             runCatching { InnerTube.pingWatchtime(s, position, st, et, playing, elapsed, final) }
-                .onFailure { Log.w("Yuno", "watch time for ${s.videoId}", it) }
+                .onFailure { Log.w("YunoHistory", "watch-time ping failed", it) }
         }
     }
 

@@ -80,8 +80,8 @@
     <string name="settings_audio_lyrics_line">Transcribir el audio localmente y añadir líneas sincronizadas a este vídeo. El reconocimiento del canto puede fallar.</string>
     <string name="settings_audio_sponsor_title">Detectar patrocinios en el audio</string>
     <string name="settings_audio_sponsor_line">Buscar frases explícitas de patrocinio en la transcripción local. Las sugerencias nunca saltan segmentos automáticamente.</string>
-    <string name="settings_video_ocr_title">Detectar texto de patrocinio en el vídeo</string>
-    <string name="settings_video_ocr_line">Analizar fotogramas localmente para encontrar etiquetas de patrocinio en pantalla. No se suben fotogramas ni audio.</string>
+    <string name="settings_video_ocr_title">Leer texto de los fotogramas (OCR)</string>
+    <string name="settings_video_ocr_line">Leer subtítulos, letras y etiquetas de patrocinio en pantalla. El texto OCR queda como borrador revisable; no se suben fotogramas.</string>
 <string name="settings_repeat_one_title">Repetir el vídeo actual</string>
     <string name="settings_repeat_one_line">Reinicia automáticamente este vídeo al terminar, indefinidamente</string>
     <string name="settings_ryd_title">Return YouTube Dislike</string>

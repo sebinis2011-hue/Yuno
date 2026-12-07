@@ -373,10 +373,22 @@ fun LibraryScreen(
     val localHistory = WatchHistory.videos
     LaunchedEffect(signedIn) {
         if (signedIn) {
-            lib.history.ensureLoaded()
+            lib.history.refresh()
             if (lib.playlists.isEmpty()) lib.loadPlaylists()
             if (lib.channels.isEmpty()) lib.loadChannels()
         }
+    }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, signedIn) {
+        var skipInitialResume = !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                if (skipInitialResume) skipInitialResume = false
+                else if (signedIn) lib.history.refresh()
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
     }
     val listState = lib.libraryScroll
     val libraryList: @Composable () -> Unit = {
@@ -387,7 +399,7 @@ fun LibraryScreen(
             item(key = "page-title") { LargePageTitle("Library", fontSize = LargePageTitleCompactFontSize) }
             item(key = "historyTitle") { SectionTitle("History") }
             item(key = "history") {
-                val history = if (signedIn) lib.history.videos else localHistory
+                val history = if (signedIn) mergeHistoryVideos(localHistory, lib.history.videos) else localHistory
                 when {
                     history.isNotEmpty() -> LazyRow(
                         contentPadding = PaddingValues(horizontal = PageGutter),
