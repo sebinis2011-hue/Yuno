@@ -638,6 +638,11 @@ internal class YouTubeMediaSourceFactory(context: Context) : MediaSource.Factory
         }
     }
 
+    fun createMuxedMediaSource(info: org.schabi.newpipe.extractor.stream.StreamInfo, mediaItem: MediaItem): MediaSource? {
+        val muxed = StreamSelection.pick(info).muxed ?: return null
+        return source(muxed, info.duration, mediaItem)
+    }
+
     /**
      * One DASH adaptation set holding every rung of the Auto ladder. NewPipe generates a
      * manifest per stream; their single representations are lifted into one set so the

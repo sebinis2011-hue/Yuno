@@ -195,6 +195,7 @@ private const val LinksAhead = 5
 /** The glass samples the frame this wide (px), then blurs it: ~20 dp of blur once drawn full size. */
 private const val GlassSampleWidth = 40
 private const val GlassBlurRadius = 2
+private const val GlassSampleIntervalMs = 67L
 
 /**
  * The Shorts tab can be turned off (GitHub issue #21; a switch in the account sheet). Off, the
@@ -747,9 +748,17 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
     private fun prepare(p: ShortPlayer, why: String): Boolean {
         val id = p.id ?: return false
         val item = MediaItem.Builder().setMediaId(id).setUri(YouTube.watchUrl(id)).build()
+        if (p.forceMuxedResolver) {
+            if (!details.containsKey(id)) return false
+            val info = StreamCache.get(id) ?: return false
+            val source = YouTubeMediaSourceFactory(app).createMuxedMediaSource(info, item) ?: return false
+            p.prepare(why, source, emptyList(), banked = false)
+            return true
+        }
         // If the banked/custom DASH path failed before, use the same extractor-backed
         // resolver as the main player instead of rebuilding the identical DASH source.
         if (p.forceStandardResolver) {
+            if (!details.containsKey(id)) return false
             p.prepareDirect(why, item)
             return true
         }
@@ -854,7 +863,7 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
         if (player.banked) {
             Log.w(TAG, "shorts bank: $id didn't play from the bank (${error.errorCodeName}); switching to standard resolver")
             ShortsBank.forget(id)
-            player.fallbackToStandardResolver()
+            if (player.fallbackToStandardResolver()) refreshStreamLinks(id)
             return
         }
         // An expired or network-bound link (HTTP 403): fresh links once, as the main player does.
@@ -879,14 +888,28 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
                 return
             }
         }
+        if (player.forceStandardResolver &&
+            StreamCache.get(id)?.let { StreamSelection.pick(it).muxed } != null &&
+            player.fallbackToMuxedResolver()
+        ) {
+            Log.w(TAG, "shorts: separate streams failed for $id; trying the combined stream", error)
+            return
+        }
         // Some Shorts expose stream variants that our generated DASH pair cannot play.
         // Give the standard extractor-backed resolver one chance before marking the Short failed.
         if (player.fallbackToStandardResolver()) {
             Log.w(TAG, "shorts: custom stream path failed for $id (${error.errorCodeName}); trying standard resolver", error)
+            refreshStreamLinks(id)
             return
         }
         Log.w(TAG, "shorts: playback error for $id (${error.errorCodeName})", error)
         failed[id] = "This Short can't play right now."
+    }
+
+    private fun refreshStreamLinks(id: String) {
+        StreamCache.invalidate(id)
+        details.remove(id)
+        want(id)
     }
 
     private fun releasePlayers() {
@@ -1116,7 +1139,7 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
     // ── Glass ──
 
     /**
-     * A frame reached page [page]'s view: sample it for the glass while it reaches the bar (≤ 30
+     * A frame reached page [page]'s view: sample it for the glass while it reaches the bar (≤ 15
      * a second), and once in any case — a waiting short's still first frame, ready for a swipe.
      */
     internal fun onFrameDrawn(view: TextureView, page: Int) {
@@ -1125,7 +1148,7 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
         val underBar = channelMenu || (rect.top < barBottom && rect.bottom > barTop)
         if (!underBar && glassFrames.containsKey(page)) return
         val now = SystemClock.uptimeMillis()
-        if (now - (sampledAt[page] ?: 0L) < 33) return
+        if (now - (sampledAt[page] ?: 0L) < GlassSampleIntervalMs) return
         sampledAt[page] = now
         val w = GlassSampleWidth
         val h = (w.toLong() * view.height / view.width).toInt().coerceIn(1, w * 4)
@@ -1202,6 +1225,8 @@ internal class ShortPlayer(context: Context, private val state: ShortsState) {
     /** Avoids rebuilding a custom DASH source after it has already failed for this Short. */
     var forceStandardResolver = false
         private set
+    var forceMuxedResolver = false
+        private set
     private var loadedNoted = false
     /** How far ahead of its position it may load (ms); read on the playback thread. */
     @Volatile
@@ -1240,6 +1265,7 @@ internal class ShortPlayer(context: Context, private val state: ShortsState) {
         firstFrame = false
         retried = false
         forceStandardResolver = false
+        forceMuxedResolver = false
         loadedNoted = false
         capMs = PreviewMs
         urls = emptyList()
@@ -1292,6 +1318,13 @@ internal class ShortPlayer(context: Context, private val state: ShortsState) {
     fun fallbackToStandardResolver(): Boolean {
         if (forceStandardResolver) return false
         forceStandardResolver = true
+        unprepare()
+        return true
+    }
+
+    fun fallbackToMuxedResolver(): Boolean {
+        if (forceMuxedResolver) return false
+        forceMuxedResolver = true
         unprepare()
         return true
     }
