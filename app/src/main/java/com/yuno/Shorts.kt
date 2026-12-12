@@ -125,6 +125,8 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -192,6 +194,9 @@ private const val LeadMs = 5_000L
 private const val LinkFetches = 3
 /** Links are kept ready this far ahead (and one behind). */
 private const val LinksAhead = 5
+private const val LocalShortsPrefix = "yuno-local-shorts:"
+private const val LocalShortsBatchSize = 4
+private const val LocalShortsChannelLimit = 12
 /** The glass samples the frame this wide (px), then blurs it: ~20 dp of blur once drawn full size. */
 private const val GlassSampleWidth = 40
 private const val GlassBlurRadius = 2
@@ -225,7 +230,7 @@ object ShortsSetting {
 /**
  * The Shorts feed and its playback.
  *
- * Feed: [InnerTube.shorts] (the reel sequence; signed out it's a generic one). Each short's
+ * Feed: recent Shorts from locally selected channels, ranked against local watch history. Each short's
  * streams and details come from [YouTube.details] like any video: the one on screen first,
  * then the next three.
  *
@@ -587,7 +592,7 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
         loading = true
         error = null
         pageJob = scope.launch {
-            runCatching { InnerTube.shorts() }
+            runCatching { localShortsPage() }
                 .onSuccess { page ->
                     releasePlayers()
                     items = page.videos
@@ -614,7 +619,7 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
         loading = true
         val more = listMore
         pageJob = scope.launch {
-            runCatching { more?.invoke(token) ?: InnerTube.shorts(token) }
+            runCatching { more?.invoke(token) ?: localShortsPage(token) }
                 .onSuccess { page ->
                     val seen = items.mapTo(HashSet()) { it.id }
                     items = items + page.videos.filter { seen.add(it.id) }
@@ -639,7 +644,7 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
         pendingFresh = false
         loading = true
         pageJob = scope.launch {
-            runCatching { InnerTube.shorts() }
+            runCatching { localShortsPage() }
                 .onSuccess { page ->
                     val seen = items.mapTo(HashSet()) { it.id }
                     items = items + page.videos.filter { seen.add(it.id) }
@@ -648,6 +653,68 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
                 }
                 .onFailure { if (it is CancellationException) throw it; Log.w(TAG, "shorts: fresh sequence failed", it) }
             loading = false
+        }
+    }
+
+    /**
+     * Builds Shorts candidates from followed and locally watched channels, then ranks them on-device.
+     * Only a cold start with no usable channel candidates falls back to YouTube's anonymous public reel.
+     */
+    private suspend fun localShortsPage(token: String? = null): FeedPage {
+        val offset = when {
+            token == null -> 0
+            token.startsWith(LocalShortsPrefix) -> token.removePrefix(LocalShortsPrefix).toIntOrNull() ?: 0
+            else -> return InnerTube.publicShorts(token).let { page ->
+                page.copy(videos = LocalRecommendationRanker.rank(page.videos, WatchHistory.videos))
+            }
+        }
+        val history = WatchHistory.videos
+        val historyChannelIds = LocalRecommendationRanker.channelIds(history).take(LocalShortsChannelLimit)
+        val subscriptions = if (Account.signedIn && historyChannelIds.size < LocalShortsChannelLimit) {
+            runCatching { InnerTube.channels() }.getOrElse {
+                Log.w(TAG, "shorts: couldn't load subscriptions for local recommendations", it)
+                emptyList()
+            }
+        } else emptyList()
+        val channelsById = subscriptions.associateBy { it.id }
+        val historyByChannel = history.mapNotNull { item ->
+            item.channelId()?.let { it to item }
+        }.toMap()
+        val channelIds = (historyChannelIds + subscriptions.map { it.id })
+            .distinct()
+            .take(LocalShortsChannelLimit)
+        var nextOffset = offset
+        while (nextOffset < channelIds.size) {
+            val batch = channelIds.drop(nextOffset).take(LocalShortsBatchSize)
+            nextOffset += batch.size
+            val candidates = coroutineScope {
+                batch.map { id ->
+                    async {
+                        runCatching { InnerTube.recommendedChannelShorts(id) }
+                            .onFailure { Log.w(TAG, "shorts: channel candidates for $id", it) }
+                            .getOrNull()
+                            ?.videos
+                            .orEmpty()
+                            .map { video ->
+                                val known = historyByChannel[id]
+                                val channel = channelsById[id]
+                                video.copy(
+                                    channel = known?.channel?.takeIf { it.isNotBlank() } ?: channel?.name.orEmpty(),
+                                    channelUrl = known?.channelUrl ?: "https://www.youtube.com/channel/$id",
+                                    avatar = known?.avatar ?: channel?.avatar,
+                                )
+                            }
+                    }
+                }.awaitAll().flatten()
+            }
+            val ranked = LocalRecommendationRanker.rank(candidates, history)
+            if (ranked.isNotEmpty()) {
+                val next = if (nextOffset < channelIds.size) "$LocalShortsPrefix$nextOffset" else null
+                return FeedPage(ranked, next)
+            }
+        }
+        return InnerTube.publicShorts().let { page ->
+            page.copy(videos = LocalRecommendationRanker.rank(page.videos, history))
         }
     }
 
@@ -1033,9 +1100,11 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
         brandingRetryAt.keys.toList().filterNot(keep::contains).forEach(brandingRetryAt::remove)
     }
 
-    /** Watched Shorts join the account's history, as on YouTube (the start ping; no watch time). */
+    /** Record a played Short locally and report it to YouTube only when history sync is enabled. */
     private fun joinHistory(id: String) {
-        if (!Account.signedIn || !watched.add(id)) return
+        if (!watched.add(id)) return
+        (details[id]?.item ?: items.firstOrNull { it.id == id })?.let(WatchHistory::record)
+        if (!Account.signedIn || !YouTubeHistorySync.enabled) return
         scope.launch(Dispatchers.IO) {
             runCatching { InnerTube.startWatch(id) }.onFailure { Log.w(TAG, "shorts: history for $id", it) }
         }

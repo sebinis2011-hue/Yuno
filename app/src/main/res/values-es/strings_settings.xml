@@ -30,8 +30,8 @@
     <string name="settings_bell_line">Cada vídeo nuevo</string>
     <string name="settings_system_notifications">Ajustes de notificaciones de Android</string>
     <string name="settings_system_notifications_line">Sonido, vibración, No molestar</string>
-    <string name="settings_full_sync">Sesión iniciada con Google · sincronización completa</string>
-    <string name="settings_sync_note">La sincronización completa está activada: los «Me gusta», las suscripciones, Ver más tarde y el historial vuelven a tu cuenta.</string>
+    <string name="settings_full_sync">Sesión iniciada con Google · sincronización de cuenta</string>
+    <string name="settings_sync_note">Los «Me gusta», las suscripciones y Ver más tarde se sincronizan con tu cuenta. El historial es independiente y solo se sincroniza si lo activas en Ajustes de reproducción.</string>
     <string name="settings_version">Versión %1$s</string>
     <string name="settings_up_to_date">Actualizada · toca para comprobar</string>
     <string name="settings_checking">Buscando actualizaciones…</string>
@@ -60,7 +60,7 @@
     <string name="settings_auto_pip_line">Si vas a la pantalla de inicio con un vídeo en marcha, sigue en una ventana pequeña</string>
 
     <string name="settings_youtube_history_sync">Sincronizar el historial con YouTube</string>
-    <string name="settings_youtube_history_sync_line">Enviar las sesiones de reproducción a tu cuenta de YouTube. Desactivado: el historial permanece solo en Yuno.</string>
+    <string name="settings_youtube_history_sync_line">Importa el historial de la cuenta y envía futuras reproducciones reales al iniciar sesión. Desactivado: el historial queda en Yuno; no se suben reproducciones antiguas inventadas.</string>
     <string name="settings_history_import_title">Importar un historial antiguo</string>
     <string name="settings_history_import_line">Selecciona el archivo watch-history.json de Google Takeout para combinarlo con el historial local de Yuno.</string>
     <string name="settings_history_import_result">Se importaron %1$d vídeos antiguos</string>

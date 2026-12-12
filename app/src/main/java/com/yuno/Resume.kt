@@ -73,8 +73,8 @@ object ResumeStore {
 }
 
 /**
- * Local watch history for Library when signed out (and a backup while signed in).
- * Newest first; rewatching moves a video to the front. Written from [PlayerState].
+ * Local-first watch history for Library, optionally merged with account history.
+ * Newest first; rewatching moves a video to the front. Written from [PlayerState] and Shorts.
  */
 object WatchHistory {
     private const val MAX = 1_000
@@ -98,6 +98,16 @@ object WatchHistory {
         }.take(MAX)
         videos = next
         persist(next)
+    }
+
+    /** Merge signed-in YouTube history behind local recency without duplicating video IDs. */
+    fun mergeRemote(items: List<VideoItem>): Int {
+        val merged = mergeWatchHistory(videos, items, MAX)
+        val added = merged.size - videos.size
+        if (added <= 0) return 0
+        videos = merged
+        persist(merged)
+        return added
     }
 
     /**
@@ -214,6 +224,15 @@ object WatchHistory {
         }
         edit.putString(KEY, array.toString()).apply()
     }
+}
+
+internal fun mergeWatchHistory(
+    local: List<VideoItem>,
+    remote: List<VideoItem>,
+    limit: Int = 1_000,
+): List<VideoItem> {
+    val seen = local.mapTo(HashSet()) { it.id }
+    return (local + remote.filter { seen.add(it.id) }).take(limit)
 }
 
 /**

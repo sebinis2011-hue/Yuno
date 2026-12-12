@@ -273,8 +273,8 @@ private fun WelcomeStep() {
         )
         FeatureCard(
             SfIcons.Sync,
-            "Optional full sync",
-            "Sign in for Home, subscriptions, likes and history — or stay signed out.",
+            "Optional account sync",
+            "Sign in for subscriptions, likes and playlists. Local recommendations work on-device.",
         )
     }
 }
@@ -337,7 +337,7 @@ private fun AccountStep(signedIn: Boolean, onSignIn: () -> Unit) {
         profile.handle?.let { Text(it, color = c.onSurfaceVariant, fontSize = 14.sp) }
         Spacer(Modifier.height(16.dp))
         Text(
-            "Home, subscriptions, history and playlists will sync on this phone.",
+            "Subscriptions and playlists sync. Recommendations are ranked on-device; watch-history sync is an optional Playback setting.",
             color = c.onSurfaceVariant,
             fontSize = 15.sp,
             fontWeight = FontWeight.Medium,
@@ -346,8 +346,7 @@ private fun AccountStep(signedIn: Boolean, onSignIn: () -> Unit) {
         )
     } else {
         Text(
-            "Sign in to get your recommendations, subscriptions, history and playlists. " +
-                "Likes, subscribes, Watch later and watch history sync back to your account.",
+            "Sign in for subscriptions, likes and playlists. Local watch history stays on this device by default; history sync can be enabled in Playback settings.",
             color = c.onSurfaceVariant,
             fontSize = 15.sp,
             fontWeight = FontWeight.Medium,

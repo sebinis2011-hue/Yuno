@@ -408,7 +408,7 @@ object InnerTube {
         if (!Account.signedIn) Account.ensureVisitor()
         val body = if (next != null) JSONObject().put("continuation", next)
         else JSONObject().put("query", GUEST_HOME_QUERY)
-        val page = parseFeed(postAny("search", body))
+        val page = parseFeed(post("search", body, anonymous = true))
         if (page.videos.isNotEmpty() || next != null) return@withContext page
         // NewPipe search as a last resort (same path as the Search tab).
         val videos = YouTube.search(GUEST_HOME_QUERY)
@@ -497,6 +497,13 @@ object InnerTube {
         val body = if (continuation != null) JSONObject().put("continuation", continuation)
         else JSONObject().put("browseId", channelId).put("params", params)
         parseChannelShorts(postAny("browse", body))
+    }
+
+    /** A channel's first Shorts page, discovered without consulting the personalized Shorts reel. */
+    suspend fun recommendedChannelShorts(channelId: String): FeedPage? = withContext(Dispatchers.IO) {
+        val root = postAny("browse", JSONObject().put("browseId", channelId))
+        val params = parseChannelHome(root, channelId).tabs[ChannelTab.Shorts] ?: return@withContext null
+        parseChannelShorts(postAny("browse", JSONObject().put("browseId", channelId).put("params", params)))
     }
 
     /** A channel's Playlists tab, a page at a time. */
@@ -992,27 +999,24 @@ object InnerTube {
 
     // ── Shorts ─────────────────────────────────────────────────────────────────
 
-    /**
-     * One page of the Shorts feed; [token] null for the first. YouTube's Shorts feed is no browse
-     * page but the "reel sequence" that follows one short (reel/reel_watch_sequence, as on
-     * youtube.com/shorts). The first page starts from a seed: signed in, the first short on your
-     * Home (so the sequence is yours); else, or with none there, one from a public "shorts"
-     * search — the sequence then works anonymously (checked 2026-10-28). The seed plays first.
-     */
-    suspend fun shorts(token: String? = null): FeedPage = withContext(Dispatchers.IO) {
-        if (token != null) return@withContext parseShorts(postAny("reel/reel_watch_sequence", JSONObject().put("sequenceParams", token)))
-        val seed = shortsSeed() ?: throw IOException("YouTube didn't offer any Shorts right now.")
-        val page = parseShorts(postAny("reel/reel_watch_sequence", JSONObject().put("sequenceParams", reelSequenceParams(seed))))
-        page.copy(videos = listOf(shortItem(seed, null)) + page.videos.filter { it.id != seed })
-    }
+    /** Compatibility entry point; never seed the Shorts feed from YouTube's personalized Home. */
+    suspend fun shorts(token: String? = null): FeedPage = publicShorts(token)
 
-    private fun shortsSeed(): String? {
-        if (Account.signedIn) {
-            runCatching { reelIds(post("browse", JSONObject().put("browseId", "FEwhat_to_watch"))).firstOrNull() }
-                .getOrNull()?.let { return it }
+    /** A non-personalized public Shorts sequence for a cold start with no local channels. */
+    suspend fun publicShorts(token: String? = null): FeedPage = withContext(Dispatchers.IO) {
+        if (token != null) {
+            return@withContext parseShorts(
+                post("reel/reel_watch_sequence", JSONObject().put("sequenceParams", token), anonymous = true),
+            )
         }
-        // A different public short each time, so the generic feed doesn't always start the same way.
-        return reelIds(postAny("search", JSONObject().put("query", "shorts"))).take(10).randomOrNull()
+        val seed = reelIds(post("search", JSONObject().put("query", "shorts"), anonymous = true))
+            .take(10)
+            .randomOrNull()
+            ?: throw IOException("YouTube didn't offer any Shorts right now.")
+        val page = parseShorts(
+            post("reel/reel_watch_sequence", JSONObject().put("sequenceParams", reelSequenceParams(seed)), anonymous = true),
+        )
+        page.copy(videos = listOf(shortItem(seed, null)) + page.videos.filter { it.id != seed })
     }
 
     /** Every short a response links to (Home's Shorts shelf, search results), in order. */

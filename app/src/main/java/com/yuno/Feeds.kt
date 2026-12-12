@@ -40,6 +40,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -239,7 +242,7 @@ class FeedState(
 @Stable
 class LibraryData(scope: CoroutineScope, context: Context) {
     val home = FeedState(scope, prefetchTop = 2, freshOnRefresh = true) { next ->
-        if (Account.signedIn) InnerTube.home(next) else InnerTube.guestHome(next)
+        localRecommendations(next)
     }
     private val categories = mutableMapOf<String, FeedState>()
 
@@ -248,8 +251,7 @@ class LibraryData(scope: CoroutineScope, context: Context) {
         val token = chip.token ?: return home
         return categories.getOrPut(token) {
             FeedState(scope, prefetchTop = 2) { next ->
-                val page = next ?: token
-                if (Account.signedIn) InnerTube.home(page) else InnerTube.guestHome(page)
+                localRecommendations(next)
             }
         }
     }
@@ -266,7 +268,13 @@ class LibraryData(scope: CoroutineScope, context: Context) {
     /** The Library column. A playlist opened from it returns to the same spot. */
     val libraryScroll = LazyListState()
     val subscriptions = FeedState(scope, prefetchTop = 2) { InnerTube.subscriptionsFeed(it) }
-    val history = FeedState(scope) { InnerTube.history(it) }
+    val history = FeedState(scope) { continuation ->
+        if (!Account.signedIn || !YouTubeHistorySync.enabled) {
+            FeedPage(WatchHistory.videos, null)
+        } else {
+            InnerTube.history(continuation).also { WatchHistory.mergeRemote(it.videos) }
+        }
+    }
     private val prefs = context.getSharedPreferences(CHANNELS_PREFS, Context.MODE_PRIVATE)
     var channels by mutableStateOf(readChannels())
         private set
@@ -276,6 +284,33 @@ class LibraryData(scope: CoroutineScope, context: Context) {
     private var channelsJob: Job? = null
     /** Subscriptions has been on screen since it was last (re)loaded. */
     private var subscriptionsShown = false
+
+    /**
+     * Home candidates are subscription uploads or uploads from locally watched channels;
+     * ranking uses only on-device history. The generic guest search is only a cold-start fallback.
+     */
+    private suspend fun localRecommendations(continuation: String?): FeedPage {
+        val history = WatchHistory.videos
+        if (Account.signedIn) {
+            val subscriptions = InnerTube.subscriptionsFeed(continuation)
+            if (subscriptions.videos.isNotEmpty() || continuation != null) {
+                return subscriptions.copy(videos = LocalRecommendationRanker.rank(subscriptions.videos, history))
+            }
+        }
+        if (continuation == null && history.isNotEmpty()) {
+            val channelIds = LocalRecommendationRanker.channelIds(history).take(4)
+            val uploads = coroutineScope {
+                channelIds.map { id ->
+                    async { runCatching { InnerTube.channelVideos(id).videos }.getOrDefault(emptyList()) }
+                }.awaitAll().flatten()
+            }
+            if (uploads.isNotEmpty()) {
+                return FeedPage(LocalRecommendationRanker.rank(uploads, history), null)
+            }
+        }
+        val fallback = InnerTube.guestHome(continuation)
+        return fallback.copy(videos = LocalRecommendationRanker.rank(fallback.videos, history))
+    }
 
     /** Once per session (the kept row shows meanwhile); again only after [reset]. */
     fun ensureChannels() {

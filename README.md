@@ -71,15 +71,17 @@
     <td width="50%" valign="top">
 
 #### Shorts & feeds
-- **Shorts tab** — vertical feed (personalized when signed in). Frosted-glass bar with Like, Comments, Share, and channel subscribe.
+- **Shorts tab** — vertical feed ranked on-device from followed and recently watched channels; only a cold start with no known channels uses YouTube's anonymous public reel. Frosted-glass bar with Like, Comments, Share, and channel subscribe.
 - **Shorts like counts** — show YouTube's like count when available; otherwise show a clearly marked Return YouTube Dislike community estimate.
 - **Cleaner Shorts feed** — promoted entries are filtered before they reach the reel pager.
 - **Shorts enhancement prefetch** — prefetches votes for the next clip and raises the visible/playing Short above speculative requests.
 - **Shorts bank** — the next 10 unseen shorts are cached on disk (~100–150 MB) so they start instantly; seen shorts are forgotten and refilled in the background.
-- **Home & Subscriptions** when signed in; **Library** for history, playlists, Watch later, and liked videos.
+- **On-device Home recommendations** — ranks uploads from subscriptions and channels in local watch history using recent channels and title topics; it does not request YouTube's personalized Home feed.
+- **Bidirectional watch history** — the Library merges account history into local history when sync is enabled; real future playback sessions can be reported back. Local history stays on-device by default.
+- **Library** for watch history, playlists, Watch later, and liked videos.
 
 #### Account & community
-- **Optional Google sign-in** — full sync: recommendations, subscriptions, history, likes, subscribes, Save, Watch later, watch history, and **comment/reply posting**.
+- **Optional Google sign-in** — subscriptions, account-history sync (opt-in), likes, subscribes, Save, Watch later, and **comment/reply posting**.
 - Session cookies stored **AES-GCM encrypted** (Android Keystore).
 - **Comments** with avatars, replies, and likes (signed in).
 - **Self-update** from GitHub releases when a newer APK is published.

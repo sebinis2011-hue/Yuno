@@ -42,8 +42,8 @@
     <string name="settings_bell_line">Every new video</string>
     <string name="settings_system_notifications">Android notification settings</string>
     <string name="settings_system_notifications_line">Sound, vibration, Do Not Disturb</string>
-    <string name="settings_full_sync">Signed in with Google · full sync</string>
-    <string name="settings_sync_note">Full sync is on: likes, subscribes, Watch later and watch history go back to your account.</string>
+    <string name="settings_full_sync">Signed in with Google · account sync</string>
+    <string name="settings_sync_note">Likes, subscriptions and Watch later sync to your account. Watch history is separate and syncs only when enabled in Playback settings.</string>
     <!-- %1$s = this app's version, like 0.5.81. -->
     <string name="settings_version">Version %1$s</string>
     <string name="settings_up_to_date">Up to date · tap to check</string>
@@ -74,8 +74,8 @@
     <string name="settings_auto_pip_title">Picture-in-picture when you leave</string>
     <string name="settings_auto_pip_line">Going home while a video plays keeps it playing in a small window</string>
 
-    <string name="settings_youtube_history_sync">Sync watch history to YouTube</string>
-    <string name="settings_youtube_history_sync_line">Send playback sessions to your signed-in YouTube account. Off: keep playback history only in Yuno.</string>
+    <string name="settings_youtube_history_sync">Sync watch history with YouTube</string>
+    <string name="settings_youtube_history_sync_line">Import account history and send future real playback sessions when signed in. Off: history stays only in Yuno; old local entries are not uploaded as fake views.</string>
     <string name="settings_history_import_title">Import an old watch history</string>
     <string name="settings_history_import_line">Select the Google Takeout watch-history.json to merge it into the local Yuno history.</string>
     <string name="settings_history_import_result">Imported %1$d older videos</string>

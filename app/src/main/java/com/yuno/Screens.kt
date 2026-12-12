@@ -371,9 +371,9 @@ fun LibraryScreen(
 ) {
     val signedIn = Account.signedIn
     val localHistory = WatchHistory.videos
-    LaunchedEffect(signedIn) {
+    LaunchedEffect(signedIn, YouTubeHistorySync.enabled) {
         if (signedIn) {
-            lib.history.ensureLoaded()
+            lib.history.refresh()
             if (lib.playlists.isEmpty()) lib.loadPlaylists()
             if (lib.channels.isEmpty()) lib.loadChannels()
         }
@@ -387,7 +387,7 @@ fun LibraryScreen(
             item(key = "page-title") { LargePageTitle("Library", fontSize = LargePageTitleCompactFontSize) }
             item(key = "historyTitle") { SectionTitle("History") }
             item(key = "history") {
-                val history = if (signedIn) lib.history.videos else localHistory
+                val history = localHistory
                 when {
                     history.isNotEmpty() -> LazyRow(
                         contentPadding = PaddingValues(horizontal = PageGutter),
