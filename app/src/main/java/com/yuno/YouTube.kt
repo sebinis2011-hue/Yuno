@@ -518,7 +518,7 @@ private fun VideoStream.tier() = qualityTier(width, height)
 
 /** Chooses which of YouTube's many streams to play. */
 object StreamSelection {
-    /** Above this height, phones gain little and pay a lot in data. */
+    /** Auto-quality ceiling; explicit quality choices may request a higher offered rung. */
     private const val MAX_HEIGHT = 2160
 
     data class Picked(val video: VideoStream?, val audio: AudioStream?, val muxed: VideoStream?) {
@@ -529,7 +529,7 @@ object StreamSelection {
     }
 
     fun pick(info: StreamInfo): Picked {
-        // H.264 first: every device decodes it in hardware. VP9 next, anything else last.
+        // Prefer broadly supported MPEG-4/H.264 streams, then WebM/VP9, then other formats.
         fun formatRank(format: MediaFormat?) = when (format) {
             MediaFormat.MPEG_4 -> 0
             MediaFormat.WEBM -> 1
@@ -538,7 +538,7 @@ object StreamSelection {
         val candidates = info.videoOnlyStreams
             .filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.height > 0 }
         val chosen = QualityPreference.height
-        // A chosen height plays exactly if offered, else the nearest below it. Auto caps at 1080p.
+        // A chosen height plays exactly if offered, else the nearest below it. Auto uses MAX_HEIGHT.
         val ceiling = chosen ?: MAX_HEIGHT
         val video = (candidates.filter { it.height <= ceiling }.ifEmpty { candidates })
             .sortedWith(
