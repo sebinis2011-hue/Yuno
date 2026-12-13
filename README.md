@@ -46,7 +46,7 @@
 
 #### Playback
 - **Search and play** YouTube with no sign-in required.
-- **Up to 1080p** — video and audio as separate streams, merged through generated DASH manifests (avoids YouTube throttling).
+- **Up to 4K (2160p) where available and device-supported** — video and audio as separate streams, merged through generated DASH manifests (avoids YouTube throttling). Automatic quality uses Media3 decoder capabilities and bandwidth adaptation.
 - **Player controls on the video:** ±10 s skip, draggable scrubber, chapters and SponsorBlock marks, quality and captions; controls auto-hide after 2 s.
 - **Mini-player morph** — swipe the player down to minimize (it follows your finger) or swipe the mini-player up to expand; live video in the mini-player.
 - **Background audio** with a media notification.
