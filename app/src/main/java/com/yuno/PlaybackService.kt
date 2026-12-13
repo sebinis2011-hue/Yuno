@@ -88,6 +88,11 @@ class PlaybackService : MediaSessionService() {
                     // the adaptive set and Auto is stuck at 480p. Allow switching across them.
                     setParameters(
                         buildUponParameters()
+                            // A 1080p physical display must not hide a decodable 2160p source.
+                            // Renderer capabilities still decide which codec/resolution is safe.
+                            .setMaxVideoSize(3840, 2160)
+                            .clearViewportSizeConstraints()
+                            .setAllowVideoMixedMimeTypeAdaptiveness(true)
                             .setAllowVideoMixedDecoderSupportAdaptiveness(true)
                             .setAllowVideoNonSeamlessAdaptiveness(true),
                     )
