@@ -504,6 +504,7 @@ class PlayerState(private val scope: CoroutineScope) {
         get() = SponsorBlock.visibleSegments(
             segments,
             sponsorBlockEnabled = SponsorBlock.enabled,
+            communitySegmentsEnabled = MediaFeatureSettings.communitySponsorSegmentsEnabled,
             localSuggestionsEnabled = MediaFeatureSettings.localSponsorDetectionEnabled,
         )
 
