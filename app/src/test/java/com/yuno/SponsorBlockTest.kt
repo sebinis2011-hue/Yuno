@@ -56,6 +56,7 @@ class SponsorBlockTest {
             SponsorBlock.visibleSegments(
                 listOf(community),
                 sponsorBlockEnabled = false,
+                communitySegmentsEnabled = true,
                 localSuggestionsEnabled = true,
             ),
         )
