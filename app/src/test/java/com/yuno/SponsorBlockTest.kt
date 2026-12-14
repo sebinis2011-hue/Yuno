@@ -25,6 +25,23 @@ class SponsorBlockTest {
             SponsorBlock.visibleSegments(
                 listOf(community, local),
                 sponsorBlockEnabled = false,
+                communitySegmentsEnabled = true,
+                localSuggestionsEnabled = true,
+            ),
+        )
+    }
+
+    @Test
+    fun communitySegmentsRemainHiddenWhenTheirOwnSettingIsDisabled() {
+        val community = segment(SponsorBlock.SegmentSource.Community, 1_000)
+        val local = segment(SponsorBlock.SegmentSource.LocalSuggestion, 10_000)
+
+        assertEquals(
+            listOf(local),
+            SponsorBlock.visibleSegments(
+                listOf(community, local),
+                sponsorBlockEnabled = true,
+                communitySegmentsEnabled = false,
                 localSuggestionsEnabled = true,
             ),
         )
