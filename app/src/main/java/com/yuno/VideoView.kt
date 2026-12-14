@@ -682,7 +682,7 @@ fun VideoContent(
             val scrubActive = controlsVisible && interactive
             val morphFade = controlsAlpha()
             val scrubFade = if (scrubbing) 1f else morphFade
-            val segments = if (SponsorBlock.enabled) state.segments.filter { it.action != SponsorBlock.Action.Off } else emptyList()
+            val segments = state.visibleSegments
             val scrubModifier = when {
                 portraitEdgeScrub -> Modifier
                     .align(Alignment.BottomCenter)
