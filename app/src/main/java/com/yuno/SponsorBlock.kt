@@ -106,10 +106,25 @@ object SponsorBlock {
 
     fun cached(videoId: String): List<Segment>? = cache[videoId]
 
-    /** Replaces community results while retaining local suggestions that may have finished first. */
+    /**
+     * Applies source-specific visibility. The SponsorBlock master switch must not hide
+     * on-device suggestions: those have their own setting and are never auto-skipped.
+     */
+    fun visibleSegments(
+        segments: List<Segment>,
+        sponsorBlockEnabled: Boolean,
+        localSuggestionsEnabled: Boolean,
+    ): List<Segment> = segments.filter { segment ->
+        when (segment.source) {
+            SegmentSource.Community -> sponsorBlockEnabled && actionFor(segment.category) != Action.Off
+            SegmentSource.LocalSuggestion -> localSuggestionsEnabled
+        }
+    }
+
+    /** Replaces SponsorBlock results without erasing local or future Yuno-owned sources. */
     fun setCommunitySegments(videoId: String, community: List<Segment>) {
-        val local = forUi[videoId].orEmpty().filter { it.source == SegmentSource.LocalSuggestion }
-        forUi[videoId] = (community + local)
+        val otherSources = forUi[videoId].orEmpty().filter { it.source != SegmentSource.Community }
+        forUi[videoId] = (community + otherSources)
             .distinctBy { Triple(it.source, it.startMs, it.endMs) }
             .sortedBy { it.startMs }
     }
@@ -122,7 +137,7 @@ object SponsorBlock {
 
     fun removeCommunitySegments() {
         for (videoId in forUi.keys.toList()) {
-            forUi[videoId] = forUi[videoId].orEmpty().filter { it.source == SegmentSource.LocalSuggestion }
+            forUi[videoId] = forUi[videoId].orEmpty().filter { it.source != SegmentSource.Community }
         }
     }
 
