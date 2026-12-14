@@ -113,10 +113,12 @@ object SponsorBlock {
     fun visibleSegments(
         segments: List<Segment>,
         sponsorBlockEnabled: Boolean,
+        communitySegmentsEnabled: Boolean,
         localSuggestionsEnabled: Boolean,
     ): List<Segment> = segments.filter { segment ->
         when (segment.source) {
-            SegmentSource.Community -> sponsorBlockEnabled && actionFor(segment.category) != Action.Off
+            SegmentSource.Community -> sponsorBlockEnabled && communitySegmentsEnabled &&
+                actionFor(segment.category) != Action.Off
             SegmentSource.LocalSuggestion -> localSuggestionsEnabled
         }
     }
