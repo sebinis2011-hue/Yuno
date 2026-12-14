@@ -912,7 +912,7 @@ fun QualitySheet(state: PlayerState, onDismiss: () -> Unit) {
                 modifier = Modifier.padding(start = PageGutter, end = PageGutter, bottom = 8.dp),
             )
         }
-        SheetRow("Auto", "Best up to 1080p" + ((state.decodedHeight?.let { "${it}p" } ?: details.quality)?.let { " · playing $it" } ?: ""), chosen == null) {
+        SheetRow("Auto", "Best available (up to 4K)" + ((state.decodedHeight?.let { "${it}p" } ?: details.quality)?.let { " · playing $it" } ?: ""), chosen == null) {
             state.setQuality(null); onDismiss()
         }
         details.qualities.forEach { h ->

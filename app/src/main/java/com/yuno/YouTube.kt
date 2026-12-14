@@ -518,8 +518,8 @@ private fun VideoStream.tier() = qualityTier(width, height)
 
 /** Chooses which of YouTube's many streams to play. */
 object StreamSelection {
-    /** Above this height, phones gain little and pay a lot in data. */
-    private const val MAX_HEIGHT = 1080
+    /** Auto-quality ceiling; explicit quality choices may request a higher offered rung. */
+    private const val MAX_HEIGHT = 2160
 
     data class Picked(val video: VideoStream?, val audio: AudioStream?, val muxed: VideoStream?) {
         val isPlayable get() = (video != null && audio != null) || muxed != null
@@ -529,7 +529,7 @@ object StreamSelection {
     }
 
     fun pick(info: StreamInfo): Picked {
-        // H.264 first: every device decodes it in hardware. VP9 next, anything else last.
+        // Prefer broadly supported MPEG-4/H.264 streams, then WebM/VP9, then other formats.
         fun formatRank(format: MediaFormat?) = when (format) {
             MediaFormat.MPEG_4 -> 0
             MediaFormat.WEBM -> 1
@@ -538,7 +538,7 @@ object StreamSelection {
         val candidates = info.videoOnlyStreams
             .filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.height > 0 }
         val chosen = QualityPreference.height
-        // A chosen height plays exactly if offered, else the nearest below it. Auto caps at 1080p.
+        // A chosen height plays exactly if offered, else the nearest below it. Auto uses MAX_HEIGHT.
         val ceiling = chosen ?: MAX_HEIGHT
         val video = (candidates.filter { it.height <= ceiling }.ifEmpty { candidates })
             .sortedWith(
@@ -564,17 +564,21 @@ object StreamSelection {
     }
 
     /**
-     * The Auto ladder: one codec family (H.264 if offered, else VP9 — the player won't
-     * switch between codecs), one stream per height (highest frame rate wins), up to 1080p.
-     * Played as a single adaptive DASH set, so playback starts at whatever the connection
-     * can sustain immediately and climbs, like YouTube.
+     * The Auto ladder includes every available codec family up to 2160p. Keeping codec
+     * variants in the same DASH adaptation set lets Media3 choose only formats supported
+     * by this device's decoders and adapt between supported rungs as bandwidth changes.
      */
     fun autoLadder(info: StreamInfo): List<VideoStream> {
-        val usable = info.videoOnlyStreams.filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.height in 1..MAX_HEIGHT && it.itagItem != null }
-        val family = usable.filter { it.codec?.startsWith("avc") == true }.ifEmpty { usable.filter { it.format == MediaFormat.WEBM } }
-        return family.groupBy { it.height }
-            .map { (_, sameHeight) -> sameHeight.maxBy { it.fps * 100_000L + it.bitrate } }
-            .sortedBy { it.height }
+        val usable = info.videoOnlyStreams.filter {
+            it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP &&
+                it.height in 1..MAX_HEIGHT && it.itagItem != null
+        }
+        return usable
+            .groupBy { stream -> stream.height to (stream.codec?.substringBefore('.') ?: stream.format?.name.orEmpty()) }
+            .map { (_, sameCodecAndHeight) ->
+                sameCodecAndHeight.maxBy { it.fps * 100_000L + it.bitrate }
+            }
+            .sortedWith(compareBy<VideoStream> { it.height }.thenBy { it.codec.orEmpty() })
     }
 
     fun heights(info: StreamInfo): List<Int> = info.videoOnlyStreams
