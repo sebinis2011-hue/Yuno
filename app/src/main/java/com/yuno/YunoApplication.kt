@@ -18,8 +18,7 @@ class YunoApplication : Application(), ImageLoaderFactory {
         // First: everything below may already word something (str()).
         AppLanguage.init(this)
         NewPipe.init(NewPipeDownloader.instance)
-        // The iOS client only adds HLS livestream formats; Yuno plays VOD, so skip that request.
-        org.schabi.newpipe.extractor.services.youtube.extractors.YoutubeStreamExtractor.setFetchIosClient(false)
+        // NewPipeExtractor 0.27.x no longer exposes the legacy iOS-client toggle.
         ThemeSettings.init(this)
         ChannelColorSetting.init(this)
         LiquidGlassSetting.init(this)
