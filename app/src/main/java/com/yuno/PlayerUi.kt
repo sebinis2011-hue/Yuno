@@ -179,6 +179,7 @@ fun PlayerScreen(
 ) {
     val c = MaterialTheme.colorScheme
     val item = state.current ?: return
+    val artworkPalette = rememberArtworkPalette(item.thumbnail)
     val progress = { dock.openFraction() }
     // Only changes when the threshold is crossed. Reading the fraction itself
     // here recomposed the whole player on every pixel of a drag, which flashed it.
@@ -225,7 +226,7 @@ fun PlayerScreen(
         Box(
             Modifier.fillMaxWidth().height(520.dp)
                 .playerPageFade { dock.pageAlpha(sheetMotion.holding) }
-                .background(Brush.verticalGradient(listOf(c.primaryContainer.copy(alpha = 0.75f), c.background))),
+                .background(Brush.verticalGradient(listOf(artworkPalette.background.copy(alpha = 0.94f), artworkPalette.wash.copy(alpha = 0.42f), c.background))),
         )
         ActionMessage(
             state,
@@ -256,6 +257,10 @@ fun PlayerScreen(
                 item(key = "info") {
                     Column(Modifier.padding(horizontal = PageGutter)) {
                         Spacer(Modifier.height(18.dp))
+                        Box(
+                            Modifier.padding(bottom = 12.dp).width(36.dp).height(4.dp)
+                                .clip(CircleShape).background(artworkPalette.accent),
+                        )
                         Text(
                             item.title,
                             fontFamily = RoundedHeavy,
