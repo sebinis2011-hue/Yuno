@@ -52,8 +52,11 @@ async function hmac(value: string): Promise<string> {
 async function identity(req: Request) {
   const installId = req.headers.get("x-yuno-install-id")?.trim() ?? "";
   if (!INSTALL_ID.test(installId)) throw new BadRequest("A valid x-yuno-install-id UUID is required");
-  const forwarded = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  const ip = forwarded || req.headers.get("cf-connecting-ip")?.trim() || "unknown";
+  // Prefer the address supplied by the trusted Cloudflare edge, not a client-supplied
+  // first X-Forwarded-For value, which can be spoofed by direct callers.
+  const ip = req.headers.get("cf-connecting-ip")?.trim() ||
+    req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() ||
+    "unknown";
   return {
     deviceHash: await hmac(`device:${installId}`),
     ipHash: await hmac(`ip:${ip}`),
