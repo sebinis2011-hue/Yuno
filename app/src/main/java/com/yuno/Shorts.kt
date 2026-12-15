@@ -289,6 +289,7 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
 
     // ── Account (signed in) ──
     val accountStates = mutableStateMapOf<String, VideoAccountState>()
+    private val shortsRatingWriter = RatingWriter()
     private val accountAsked = HashSet<String>()
     /** RYD estimates are public and independent of the signed-in YouTube account. */
     val communityLikes = mutableStateMapOf<String, Long>()
@@ -904,7 +905,7 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
         if (!Account.signedIn || !accountAsked.add(id)) return
         scope.launch {
             runCatching { InnerTube.videoState(id) }
-                .onSuccess { accountStates[id] = it }
+                .onSuccess { accountStates[id] = it; shortsRatingWriter.confirm(id, it.like) }
                 .onFailure { if (it !is CancellationException) { Log.w(TAG, "shorts: account state for $id", it); accountAsked.remove(id) } }
         }
     }
@@ -1021,12 +1022,17 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
         val next = if (before.like == target) LikeStatus.None else target
         accountStates[id] = before.copy(like = next)
         scope.launch {
-            runCatching { InnerTube.setLike(id, next) }
-                .onFailure {
-                    if (it is CancellationException) throw it
-                    accountStates[id]?.let { s -> accountStates[id] = s.copy(like = before.like) }
-                    onMessage(str(R.string.shorts_like_failed))
+            runCatching {
+                shortsRatingWriter.write(id, before.like, next, call = { InnerTube.setLike(id, next) }) { confirmed ->
+                    // A later tap may already have changed this Short's visible state.
+                    if (accountStates[id]?.like == next) {
+                        accountStates[id] = accountStates[id]?.copy(like = confirmed) ?: return@write
+                    }
                 }
+            }.onFailure {
+                if (it is CancellationException) throw it
+                onMessage(str(R.string.shorts_like_failed))
+            }
         }
     }
 
@@ -1491,7 +1497,6 @@ private fun ShortsPager(shorts: ShortsState, overlayBottom: Dp, barProgress: () 
 @Composable
 private fun ShortPage(shorts: ShortsState, page: Int, overlayBottom: Dp, barProgress: () -> Float) {
     val item = shorts.items.getOrNull(page) ?: return
-    val artworkPalette = rememberArtworkPalette(item.thumbnail)
     val details = shorts.details[item.id]
     val branding = shorts.communityBranding[item.id].takeIf { VideoEnhancements.deArrow }
     val displayTitle = branding?.title ?: details?.item?.title.orEmpty()
@@ -1500,6 +1505,7 @@ private fun ShortPage(shorts: ShortsState, page: Int, overlayBottom: Dp, barProg
         !branding?.thumbnailUrl.isNullOrBlank() -> branding?.thumbnailUrl
         else -> item.thumbnail
     }
+    val artworkPalette = rememberArtworkPalette(displayThumbnail)
     val failure = shorts.failed[item.id]
     val aspect = shorts.aspects[item.id] ?: details?.aspect ?: (9f / 16f)
     val onScreen = shorts.index == page
