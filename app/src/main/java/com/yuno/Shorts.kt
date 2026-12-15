@@ -1260,7 +1260,6 @@ fun ShortsScreen(
 private fun ShortsRail(shorts: ShortsState, page: Int, enabled: Boolean, accent: Color, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val item = shorts.items.getOrNull(page) ?: return
-    val artworkPalette = rememberArtworkPalette(item.thumbnail)
     val details = shorts.details[item.id]
     val account = shorts.accountStates[item.id]
     val liked = account?.like == LikeStatus.Like
@@ -1337,6 +1336,7 @@ private fun ShortsPager(shorts: ShortsState, overlayBottom: Dp, barProgress: () 
 @Composable
 private fun ShortPage(shorts: ShortsState, page: Int, overlayBottom: Dp, barProgress: () -> Float) {
     val item = shorts.items.getOrNull(page) ?: return
+    val artworkPalette = rememberArtworkPalette(item.thumbnail)
     val details = shorts.details[item.id]
     val failure = shorts.failed[item.id]
     val aspect = shorts.aspects[item.id] ?: details?.aspect ?: (9f / 16f)
