@@ -43,6 +43,7 @@ internal object VideoEnhancementScheduler {
     private const val RYD_RATE_LIMIT_KEY = "retry_at_ryd"
     private const val DEARROW_RATE_LIMIT_KEY = "retry_at_dearrow"
     private const val MAX_CACHE_ENTRIES = 512
+    internal const val MAX_TRANSIENT_ENTRIES = 512
     internal const val MAX_PENDING_REQUESTS = 64
     private const val PREFS = "video_enhancement_cache"
     private const val RYD_PREFIX = "cache_ryd_"
@@ -66,8 +67,8 @@ internal object VideoEnhancementScheduler {
     )
     private val pending = HashMap<String, Task>()
     /** A higher-priority request can arrive while its first caller is still reading disk cache. */
-    private val priorityOverrides = HashMap<String, Int>()
-    private val retryAfter = HashMap<String, Long>()
+    private val priorityOverrides = LinkedHashMap<String, Int>()
+    private val retryAfter = LinkedHashMap<String, Long>()
     private val providerBlockedUntil = HashMap<String, Long>()
     private val wakeups = Channel<Unit>(Channel.CONFLATED)
     private val workerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -124,7 +125,7 @@ internal object VideoEnhancementScheduler {
         synchronized(lock) {
             val task = pending[key]
             if (task == null) {
-                priorityOverrides[key] = maxOf(priorityOverrides[key] ?: -1, priority.weight)
+                putBounded(priorityOverrides, key, maxOf(priorityOverrides[key] ?: -1, priority.weight), MAX_TRANSIENT_ENTRIES)
             } else if (priority.weight > task.priority && queue.remove(task)) {
                 task.priority = priority.weight
                 queue.add(task)
@@ -287,7 +288,7 @@ internal object VideoEnhancementScheduler {
                 val retryMs = (error as? EnhancementRateLimitException)?.retryAfterMs
                     ?: ENHANCEMENT_FAILURE_RETRY_MS
                 synchronized(lock) {
-                    retryAfter[task.key] = SystemClock.elapsedRealtime() + retryMs
+                    putBounded(retryAfter, task.key, SystemClock.elapsedRealtime() + retryMs, MAX_TRANSIENT_ENTRIES)
                     if (error is EnhancementRateLimitException) {
                         val provider = providerFor(task.key)
                         providerBlockedUntil[provider] = SystemClock.elapsedRealtime() + retryMs
@@ -410,4 +411,23 @@ internal object VideoEnhancementScheduler {
 
     internal fun isCacheFresh(savedAt: Long, now: Long, ttl: Long): Boolean =
         savedAt > 0L && now >= savedAt && now - savedAt < ttl
+}
+
+
+/** Bounded insertion-ordered storage for transient per-video scheduler metadata. */
+internal fun <K, V> putBounded(
+    map: LinkedHashMap<K, V>,
+    key: K,
+    value: V,
+    maxEntries: Int,
+) {
+    require(maxEntries > 0)
+    map.remove(key)
+    map[key] = value
+    while (map.size > maxEntries) {
+        val oldest = map.entries.iterator()
+        if (!oldest.hasNext()) break
+        oldest.next()
+        oldest.remove()
+    }
 }
