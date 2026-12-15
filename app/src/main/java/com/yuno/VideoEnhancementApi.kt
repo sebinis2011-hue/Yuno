@@ -50,39 +50,30 @@ object VideoEnhancementApi {
         // A 404 means this video has no branding record. That is not a fatal error:
         // DeArrow still applies its random-thumbnail and title-formatting fallbacks.
         val json = getJson(url.toString())
-        val titles = json.optJSONArray("titles")
-        val selectedTitle = titles?.let { list ->
-            (0 until list.length()).asSequence()
-                .mapNotNull { list.optJSONObject(it) }
-                .firstOrNull { !it.optBoolean("original", false) &&
-                    (it.optBoolean("locked", false) || it.optInt("votes", -1) >= 0) }
-                ?.optString("title")
-                ?.replace("‹", "<")
-                ?.trim()
-                ?.takeIf { it.isNotBlank() }
-        }
+        // DeArrow orders candidates by quality. Its API contract says to inspect only the
+        // first candidate: an untrusted first entry must not be bypassed in favor of a lower
+        // ranked submission.
+        val selectedTitle = firstTrustedDeArrowEntry(json.optJSONArray("titles"))
+            ?.takeIf { !it.optBoolean("original", false) }
+            ?.optString("title")
+            ?.let(::cleanDeArrowTitle)
+            ?.takeIf { it.isNotBlank() }
         val formattedFallbackTitle = fallbackTitle(originalTitle)
         val title = selectedTitle ?: formattedFallbackTitle.takeIf { it.isNotBlank() }
 
-        val thumbnails = json.optJSONArray("thumbnails")
-        val selectedThumbnail = thumbnails?.let { list ->
-            (0 until list.length()).asSequence()
-                .mapNotNull { list.optJSONObject(it) }
-                .firstOrNull { it.optBoolean("original", false) ||
-                    it.optBoolean("locked", false) || it.optInt("votes", -1) >= 0 }
-        }
+        val apiDuration = json.optDouble("videoDuration", Double.NaN)
+        val duration = if (apiDuration.isFinite() && apiDuration > 0.0) apiDuration else fallbackDurationSec.toDouble()
+        val selectedThumbnail = firstTrustedDeArrowEntry(json.optJSONArray("thumbnails"))
         val useOriginal = selectedThumbnail?.optBoolean("original", false) == true
         val submittedTime = selectedThumbnail
             ?.takeIf { !it.optBoolean("original", false) && !it.isNull("timestamp") }
             ?.optDouble("timestamp", Double.NaN)
-            ?.takeIf { it.isFinite() && it >= 0.0 }
+            ?.let { validDeArrowTimestamp(it, duration) }
 
-        val apiDuration = json.optDouble("videoDuration", Double.NaN)
-        val duration = if (apiDuration.isFinite() && apiDuration > 0.0) apiDuration else fallbackDurationSec.toDouble()
         val apiRandomTime = json.optDouble("randomTime", Double.NaN)
-        val randomFraction = if (apiRandomTime.isFinite() && apiRandomTime in 0.0..1.0) {
-            if (apiRandomTime > 0.9) apiRandomTime - 0.9 else apiRandomTime
-        } else {
+        // The API already returns a normalized 0..1 fraction. Do not wrap the final 10%
+        // back to the beginning of the video.
+        val randomFraction = normalizeDeArrowRandomFraction(apiRandomTime) ?: run {
             // Stable across launches, matching DeArrow's deterministic random-time fallback.
             Random(videoId.hashCode().toLong()).nextDouble() * 0.9
         }
@@ -154,6 +145,23 @@ object VideoEnhancementApi {
         require(id.matches(Regex("[A-Za-z0-9_-]{11}"))) { "Not a YouTube video ID" }
     }
 }
+
+internal fun firstTrustedDeArrowEntry(entries: org.json.JSONArray?): JSONObject? {
+    val first = entries?.optJSONObject(0) ?: return null
+    return first.takeIf { it.optBoolean("locked", false) || it.optInt("votes", -1) >= 0 }
+}
+
+/** DeArrow's '>' prefix marks words that an auto-formatter should preserve. */
+internal fun cleanDeArrowTitle(raw: String): String =
+    raw.replace(Regex("(^|\\s)>(?=\\S)"), "$1").trim()
+
+internal fun normalizeDeArrowRandomFraction(value: Double): Double? =
+    value.takeIf { it.isFinite() && it in 0.0..1.0 }
+
+internal fun validDeArrowTimestamp(timestamp: Double, duration: Double): Double? =
+    timestamp.takeIf {
+        it.isFinite() && it >= 0.0 && (duration <= 0.0 || it < duration)
+    }
 
 internal class EnhancementRateLimitException(
     val retryAfterMs: Long,
