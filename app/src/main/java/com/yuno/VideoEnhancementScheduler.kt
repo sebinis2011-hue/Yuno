@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.util.PriorityQueue
+import java.util.LinkedHashMap
 
 /**
  * One gate for community metadata requests. It keeps results across app restarts, merges duplicate
