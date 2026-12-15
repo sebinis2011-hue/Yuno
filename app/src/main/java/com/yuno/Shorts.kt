@@ -1437,19 +1437,17 @@ private fun ShortsRail(shorts: ShortsState, page: Int, enabled: Boolean, accent:
                 )
             }
         }
-        if (communityVotesEnabled) {
-            ShortsRatingAction(
-                enabled = enabled,
-                label = "Dislike",
-                count = dislikeCount?.let { "~" + formatShortCount(it) },
-                accent = accent,
-                onClick = shorts::toggleDislike,
-            ) {
-                FlourishIcon(
-                    SfIcons.ThumbDown,
-                    null, active = disliked, kind = Flourish.Pop, tint = Ink, size = 30.dp,
-                )
-            }
+        ShortsRatingAction(
+            enabled = enabled,
+            label = "Dislike",
+            count = dislikeCount?.let { "~" + formatShortCount(it) },
+            accent = accent,
+            onClick = shorts::toggleDislike,
+        ) {
+            FlourishIcon(
+                SfIcons.ThumbDown,
+                null, active = disliked, kind = Flourish.Pop, tint = Ink, size = 30.dp,
+            )
         }
         RailButton(enabled, "Comments", accent, onClick = shorts::openComments) {
             Icon(YunoIcons.Lyrics, contentDescription = null, tint = Ink, modifier = Modifier.size(28.dp))
