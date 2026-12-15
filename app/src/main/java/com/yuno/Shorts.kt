@@ -1446,7 +1446,7 @@ private fun ShortsRail(shorts: ShortsState, page: Int, enabled: Boolean, accent:
                 onClick = shorts::toggleDislike,
             ) {
                 FlourishIcon(
-                    if (disliked) SfIcons.ThumbDownFill else SfIcons.ThumbDown,
+                    SfIcons.ThumbDown,
                     null, active = disliked, kind = Flourish.Pop, tint = Ink, size = 30.dp,
                 )
             }
