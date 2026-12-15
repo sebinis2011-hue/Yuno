@@ -108,9 +108,9 @@ internal val BitChordTypography = Typography(
 ).withFamily(SfProDisplay)
 
 /**
- * Fixed dark and light schemes: white on black, black on white.
- * No wallpaper colors and no named palettes. The container steps are the same
- * grays, so cards, sheets and the nav stay apart without taking on a tint.
+ * Branded dark and light schemes for Yuno Fusion. The accent roles carry the
+ * Aurora/Pulse color while neutral-leaning surface steps keep video artwork
+ * legible and avoid tinting every card or sheet.
  */
 /**
  * Yuno Fusion palette: Aurora supplies the cool, adaptive-feeling cyan;
