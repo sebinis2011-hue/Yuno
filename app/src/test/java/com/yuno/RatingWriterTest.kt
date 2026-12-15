@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 
@@ -66,5 +67,16 @@ class RatingWriterTest {
         }
 
         assertEquals(LikeStatus.Like, rollback)
+    }
+
+    @Test
+    fun confirmationCacheStaysBoundedAcrossLongVideoSessions() {
+        val writer = RatingWriter()
+        repeat(2_000) { index ->
+            writer.confirm("video-${index.toString().padStart(11, '0')}", LikeStatus.None)
+        }
+
+        assertEquals(256, writer.retainedConfirmationCount)
+        assertTrue(writer.retainedConfirmationCount < 2_000)
     }
 }
