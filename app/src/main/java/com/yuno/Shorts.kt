@@ -176,6 +176,9 @@ private const val TAG = "Yuno"
 /** Players for the short before (swiping back), this one and the two after it. */
 private const val PoolSize = 4
 private const val TickMs = 150L
+/** Keep only a small neighborhood of community metadata in memory while browsing an endless feed. */
+private const val CommunityMetadataBehind = 3
+private const val CommunityMetadataAhead = 5
 /** Each short's player loads it whole (a short is ≤ 3 min), within this much memory. */
 private const val ShortBufferBytes = 20 * 1024 * 1024
 private const val ShortBufferMs = 180_000
@@ -287,6 +290,16 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
     // ── Account (signed in) ──
     val accountStates = mutableStateMapOf<String, VideoAccountState>()
     private val accountAsked = HashSet<String>()
+    /** RYD estimates are public and independent of the signed-in YouTube account. */
+    val communityLikes = mutableStateMapOf<String, Long>()
+    val communityDislikes = mutableStateMapOf<String, Long>()
+    /** Per-Short cooldowns mirror the scheduler cache so the 150 ms playback tick never polls disk repeatedly. */
+    private val voteRetryAt = HashMap<String, Long>()
+    private val voteJobs = HashMap<String, Job>()
+    /** DeArrow's branding is loaded only after the visible Short has enough playback buffer. */
+    val communityBranding = mutableStateMapOf<String, DeArrowBranding>()
+    private val brandingRetryAt = HashMap<String, Long>()
+    private val brandingJobs = HashMap<String, Job>()
     private val watched = HashSet<String>()
     /** Short notes ("Sign in to like Shorts."), shown by the app shell. */
     var onMessage: (String) -> Unit = {}
@@ -552,6 +565,8 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
         startLogged = false
         val p = assigned[index]
         val id = items.getOrNull(index)?.id
+        trimCommunityMetadata()
+        id?.let { loadCommunityVotes(it, EnhancementPriority.Visible) }
         readyWhenShown = when {
             p?.firstFrame == true -> if (p.banked) "first frame ready, banked" else "first frame ready"
             p?.prepared == true -> if (p.banked) "loading, banked" else "loading"
@@ -685,6 +700,16 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
         val started = now == null || failed.containsKey(curId) || !foreground ||
             now.exo.currentPosition >= 1_000 || (userPaused && now.firstFrame)
         val nowOk = started && (now == null || failed.containsKey(curId) || now.loaded || now.lead >= LeadMs)
+        if (nowOk) {
+            // Visible metadata wins; speculative calls wait until the playing Short has a safe lead.
+            val priority = if (now?.exo?.isPlaying == true) EnhancementPriority.Playing else EnhancementPriority.Visible
+            loadCommunityVotes(curId, priority)
+            loadCommunityBranding(curId, priority)
+            list.getOrNull(cur + 1)?.id?.let { nextId ->
+                loadCommunityVotes(nextId, EnhancementPriority.Prefetch)
+                loadCommunityBranding(nextId, EnhancementPriority.Prefetch)
+            }
+        }
         var allBefore = now == null || failed.containsKey(curId) || now.loaded
         var previewBefore = nowOk
         for (i in cur + 1..cur + maxAhead) {
@@ -734,9 +759,16 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
         val info = StreamCache.get(id)
         val tracks = info?.let { ShortsBank.tracks(it) }
         if (tracks == null) {
-            // Links expired (or the network changed) since they were fetched: fetch again.
-            if (info == null) details.remove(id) else failed[id] = "This Short can't play right now."
-            return false
+            if (info == null) {
+                // Details may outlive the extractor's in-memory stream cache; request fresh links.
+                details.remove(id)
+                return false
+            }
+            // Some Shorts expose stream variants that our local DASH bank cannot convert.
+            // Use the regular extractor-backed resolver rather than permanently failing the Short.
+            Log.w(TAG, "shorts: no bank-compatible tracks for $id; using standard stream resolver")
+            p.prepareDirect(why, item)
+            return true
         }
         p.prepare(why, ShortsBank.mediaSource(tracks.first, tracks.second, item), listOf(tracks.first.url, tracks.second.url), banked = false)
         return true
@@ -877,6 +909,98 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
         }
     }
 
+    /**
+     * RYD is prefetched for the next Short and promoted when it becomes visible. The scheduler
+     * merges both requests, so a swipe does not create a second network call.
+     */
+    private fun loadCommunityVotes(id: String, priority: EnhancementPriority) {
+        if (!VideoEnhancements.returnYouTubeDislike) return
+        val now = SystemClock.elapsedRealtime()
+        if (now < (voteRetryAt[id] ?: 0L)) return
+        if (voteJobs[id]?.isActive == true) {
+            VideoEnhancementScheduler.promoteVotes(id, priority)
+            return
+        }
+        voteJobs[id] = scope.launch {
+            try {
+                val votes = VideoEnhancementScheduler.votes(id, priority)
+                if (isCommunityMetadataRelevant(id)) {
+                    votes?.likes?.takeIf { it >= 0L }?.let { communityLikes[id] = it }
+                    votes?.dislikes?.takeIf { it >= 0L }?.let { communityDislikes[id] = it }
+                    // Keep the in-memory retry window aligned with the durable cache.
+                    val ttl = if (votes == null) VideoEnhancementScheduler.RYD_EMPTY_CACHE_TTL_MS
+                        else VideoEnhancementScheduler.RYD_CACHE_TTL_MS
+                    voteRetryAt[id] = SystemClock.elapsedRealtime() + ttl
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                Log.w(TAG, "shorts: Return YouTube Dislike votes for $id", error)
+                if (isCommunityMetadataRelevant(id)) {
+                    voteRetryAt[id] = SystemClock.elapsedRealtime() + VideoEnhancementScheduler.ENHANCEMENT_FAILURE_RETRY_MS
+                }
+            } finally {
+                voteJobs.remove(id)
+            }
+        }
+    }
+
+    /** DeArrow is deliberately secondary: wait for YouTube details, then for the Short's safe buffer. */
+    private fun loadCommunityBranding(id: String, priority: EnhancementPriority) {
+        if (!VideoEnhancements.deArrow || communityBranding.containsKey(id)) return
+        val now = SystemClock.elapsedRealtime()
+        if (now < (brandingRetryAt[id] ?: 0L)) return
+        if (brandingJobs[id]?.isActive == true) {
+            VideoEnhancementScheduler.promoteBranding(id, priority)
+            return
+        }
+        val item = details[id]?.item ?: return
+        if (item.title.isBlank()) return
+        brandingJobs[id] = scope.launch {
+            try {
+                val branding = VideoEnhancementScheduler.branding(
+                    id, item.thumbnail, item.durationSec, item.title, priority,
+                )
+                if (isCommunityMetadataRelevant(id)) {
+                    if (branding != null) communityBranding[id] = branding
+                    val ttl = if (branding == null) VideoEnhancementScheduler.DEARROW_EMPTY_CACHE_TTL_MS
+                        else VideoEnhancementScheduler.DEARROW_CACHE_TTL_MS
+                    brandingRetryAt[id] = SystemClock.elapsedRealtime() + ttl
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                Log.w(TAG, "shorts: DeArrow for $id", error)
+                if (isCommunityMetadataRelevant(id)) {
+                    brandingRetryAt[id] = SystemClock.elapsedRealtime() + VideoEnhancementScheduler.ENHANCEMENT_FAILURE_RETRY_MS
+                }
+            } finally {
+                brandingJobs.remove(id)
+            }
+        }
+    }
+
+    /**
+     * Retain only metadata near the current pager position. The persistent scheduler cache keeps
+     * results for revisits, so retaining every ID from an endless Shorts session wastes RAM.
+     */
+    private fun communityMetadataWindow(): Set<String> {
+        if (items.isEmpty()) return emptySet()
+        val first = (index - CommunityMetadataBehind).coerceAtLeast(0)
+        val last = (index + CommunityMetadataAhead).coerceAtMost(items.lastIndex)
+        return (first..last).mapNotNullTo(HashSet()) { items.getOrNull(it)?.id }
+    }
+
+    private fun isCommunityMetadataRelevant(id: String): Boolean =
+        id in communityMetadataWindow()
+
+    private fun trimCommunityMetadata() {
+        val keep = communityMetadataWindow()
+        communityLikes.keys.toList().filterNot(keep::contains).forEach(communityLikes::remove)
+        communityDislikes.keys.toList().filterNot(keep::contains).forEach(communityDislikes::remove)
+        communityBranding.keys.toList().filterNot(keep::contains).forEach(communityBranding::remove)
+        voteRetryAt.keys.toList().filterNot(keep::contains).forEach(voteRetryAt::remove)
+        brandingRetryAt.keys.toList().filterNot(keep::contains).forEach(brandingRetryAt::remove)
+    }
+
     /** Watched Shorts join the account's history, as on YouTube (the start ping; no watch time). */
     private fun joinHistory(id: String) {
         if (!Account.signedIn || !watched.add(id)) return
@@ -885,12 +1009,16 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
         }
     }
 
-    fun toggleLike() {
+    fun toggleLike() = setShortsLike(LikeStatus.Like)
+
+    /** Apply the account's real YouTube dislike action from the Shorts rail. */
+    fun toggleDislike() = setShortsLike(LikeStatus.Dislike)
+
+    private fun setShortsLike(target: LikeStatus) {
         val id = current?.id ?: return
         if (!Account.signedIn) { onMessage(str(R.string.shorts_sign_in_to_like)); return }
-        // Not known yet (the answer is on its way): like it now, without waiting.
         val before = accountStates[id] ?: VideoAccountState(LikeStatus.None, subscribed = null, channelId = null)
-        val next = if (before.like == LikeStatus.Like) LikeStatus.None else LikeStatus.Like
+        val next = if (before.like == target) LikeStatus.None else target
         accountStates[id] = before.copy(like = next)
         scope.launch {
             runCatching { InnerTube.setLike(id, next) }
@@ -1128,6 +1256,17 @@ internal class ShortPlayer(context: Context, private val state: ShortsState) {
         exo.prepare()
     }
 
+    /** Use the same extractor-backed media source as the regular player when bank tracks are unavailable. */
+    fun prepareDirect(why: String, item: MediaItem) {
+        val v = id ?: return
+        Log.i("Yuno", "shorts: loading $v ($why, standard resolver)")
+        prepared = true
+        urls = emptyList()
+        banked = false
+        exo.setMediaItem(item)
+        exo.prepare()
+    }
+
     /** Once per short: start over on fresh links. */
     fun retry(): Boolean {
         if (retried) return false
@@ -1262,8 +1401,16 @@ private fun ShortsRail(shorts: ShortsState, page: Int, enabled: Boolean, accent:
     val context = LocalContext.current
     val item = shorts.items.getOrNull(page) ?: return
     val details = shorts.details[item.id]
+    val branding = shorts.communityBranding[item.id].takeIf { VideoEnhancements.deArrow }
+    val displayTitle = branding?.title ?: details?.item?.title.orEmpty()
     val account = shorts.accountStates[item.id]
     val liked = account?.like == LikeStatus.Like
+    val disliked = account?.like == LikeStatus.Dislike
+    val exactLikeCount = details?.likes?.takeIf { it >= 0L }
+    val communityVotesEnabled = VideoEnhancements.returnYouTubeDislike
+    val estimatedLikeCount = if (exactLikeCount == null && communityVotesEnabled) shorts.communityLikes[item.id]?.takeIf { it >= 0L } else null
+    val likeCount = exactLikeCount ?: estimatedLikeCount
+    val dislikeCount = if (communityVotesEnabled) shorts.communityDislikes[item.id]?.takeIf { it > 0L } else null
     val subscribed = account?.subscribed == true
     Column(
         modifier,
@@ -1282,7 +1429,7 @@ private fun ShortsRail(shorts: ShortsState, page: Int, enabled: Boolean, accent:
             Icon(YunoIcons.Lyrics, contentDescription = null, tint = Ink, modifier = Modifier.size(28.dp))
         }
         RailButton(enabled, "Share", accent, onClick = {
-            shareLink(context, "https://youtube.com/shorts/${item.id}", details?.item?.title ?: "")
+            shareLink(context, "https://youtube.com/shorts/${item.id}", displayTitle)
         }) {
             Icon(SfIcons.Share, contentDescription = null, tint = Ink, modifier = Modifier.size(28.dp))
         }
@@ -1308,6 +1455,13 @@ private fun ShortsRail(shorts: ShortsState, page: Int, enabled: Boolean, accent:
             }
         }
     }
+}
+
+private fun formatShortCount(value: Long): String = when {
+    value >= 1_000_000 -> String.format(java.util.Locale.ROOT, "%.1fM", value / 1_000_000.0).removeSuffix(".0M")
+    value >= 10_000 -> "${value / 1_000}K"
+    value >= 1_000 -> String.format(java.util.Locale.ROOT, "%.1fK", value / 1_000.0).removeSuffix(".0K")
+    else -> value.toString()
 }
 
 @Composable
@@ -1339,6 +1493,13 @@ private fun ShortPage(shorts: ShortsState, page: Int, overlayBottom: Dp, barProg
     val item = shorts.items.getOrNull(page) ?: return
     val artworkPalette = rememberArtworkPalette(item.thumbnail)
     val details = shorts.details[item.id]
+    val branding = shorts.communityBranding[item.id].takeIf { VideoEnhancements.deArrow }
+    val displayTitle = branding?.title ?: details?.item?.title.orEmpty()
+    val displayThumbnail = when {
+        branding?.useOriginalThumbnail == true -> item.thumbnail
+        !branding?.thumbnailUrl.isNullOrBlank() -> branding?.thumbnailUrl
+        else -> item.thumbnail
+    }
     val failure = shorts.failed[item.id]
     val aspect = shorts.aspects[item.id] ?: details?.aspect ?: (9f / 16f)
     val onScreen = shorts.index == page
@@ -1364,7 +1525,7 @@ private fun ShortPage(shorts: ShortsState, page: Int, overlayBottom: Dp, barProg
         if (wide) {
             // Either side: the short's own colours, blurred and dimmed.
             ResolvedThumbnail(
-                url = item.thumbnail, videoId = item.id, portrait = true, contentScale = ContentScale.Crop,
+                url = displayThumbnail, videoId = item.id, portrait = true, contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().blur(48.dp).graphicsLayer { alpha = 0.55f },
             )
         }
@@ -1378,7 +1539,7 @@ private fun ShortPage(shorts: ShortsState, page: Int, overlayBottom: Dp, barProg
                     .aspectFit(aspect)
                     .onGloballyPositioned { shorts.videoRects[page] = Rect(it.positionInRoot(), it.size.toSize()) },
             ) {
-                ResolvedThumbnail(url = item.thumbnail, videoId = item.id, portrait = true, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                ResolvedThumbnail(url = displayThumbnail, videoId = item.id, portrait = true, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 ShortVideo(shorts, page, Modifier.fillMaxSize())
             }
         }
@@ -1410,10 +1571,10 @@ private fun ShortPage(shorts: ShortsState, page: Int, overlayBottom: Dp, barProg
             }
             Column(Modifier.align(Alignment.BottomStart).then(textPlace).graphicsLayer { alpha = 1f - swell }) {
                 Text(details.item.channel, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = if (wide) 16.sp else 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, style = shade)
-                if (details.item.title.isNotBlank()) {
+                if (displayTitle.isNotBlank()) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        details.item.title, color = Ink, fontSize = if (wide) 19.sp else 14.sp, lineHeight = if (wide) 25.sp else 19.sp,
+                        displayTitle, color = Ink, fontSize = if (wide) 19.sp else 14.sp, lineHeight = if (wide) 25.sp else 19.sp,
                         fontWeight = if (wide) FontWeight.Bold else null, maxLines = if (wide) 5 else 3, overflow = TextOverflow.Ellipsis, style = shade,
                     )
                 }
