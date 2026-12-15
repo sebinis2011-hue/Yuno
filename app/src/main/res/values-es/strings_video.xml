@@ -4,6 +4,10 @@
     <!-- Small note under the loading spinner while YouTube runs a bot check on this connection. -->
     <string name="video_bot_check_waiting">YouTube está verificando esta conexión. Reintentando…</string>
 
+    <!-- Accessibility labels for rating actions. -->
+    <string name="rating_like">Me gusta</string>
+    <string name="rating_dislike">No me gusta</string>
+
     <!-- Accessibility labels of the round buttons on the video. -->
     <string name="video_playback_speed">Velocidad de reproducción</string>
     <string name="video_captions">Subtítulos</string>
