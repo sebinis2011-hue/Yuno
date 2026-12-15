@@ -1440,6 +1440,7 @@ fun ShortsScreen(
 @Composable
 private fun ShortsRail(shorts: ShortsState, page: Int, enabled: Boolean, accent: Color, modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val countLocale = context.resources.configuration.locales[0]
     val item = shorts.items.getOrNull(page) ?: return
     val details = shorts.details[item.id]
     val branding = shorts.communityBranding[item.id].takeIf { VideoEnhancements.deArrow }
@@ -1475,7 +1476,7 @@ private fun ShortsRail(shorts: ShortsState, page: Int, enabled: Boolean, accent:
         ShortsRatingAction(
             enabled = enabled,
             label = str(R.string.rating_dislike),
-            count = dislikeCount?.let { "~" + formatShortCount(it) },
+            count = dislikeCount?.let { "~" + formatShortCount(it, countLocale) },
             accent = accent,
             onClick = shorts::toggleDislike,
         ) {
@@ -1541,11 +1542,20 @@ private fun ShortsRatingAction(
     }
 }
 
-private fun formatShortCount(value: Long): String = when {
-    value >= 1_000_000 -> String.format(java.util.Locale.ROOT, "%.1fM", value / 1_000_000.0).removeSuffix(".0M")
-    value >= 10_000 -> "${value / 1_000}K"
-    value >= 1_000 -> String.format(java.util.Locale.ROOT, "%.1fK", value / 1_000.0).removeSuffix(".0K")
-    else -> value.toString()
+internal fun formatShortCount(value: Long, locale: java.util.Locale): String {
+    if (locale.language == "ja") {
+        return when {
+            value >= 100_000_000 -> String.format(java.util.Locale.ROOT, "%.1f億", value / 100_000_000.0).removeSuffix(".0億")
+            value >= 10_000 -> String.format(java.util.Locale.ROOT, "%.1f万", value / 10_000.0).removeSuffix(".0万")
+            else -> value.toString()
+        }
+    }
+    return when {
+        value >= 1_000_000 -> String.format(java.util.Locale.ROOT, "%.1fM", value / 1_000_000.0).removeSuffix(".0M")
+        value >= 10_000 -> "${value / 1_000}K"
+        value >= 1_000 -> String.format(java.util.Locale.ROOT, "%.1fK", value / 1_000.0).removeSuffix(".0K")
+        else -> value.toString()
+    }
 }
 
 @Composable
