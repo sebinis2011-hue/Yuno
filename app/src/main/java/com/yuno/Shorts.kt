@@ -1425,7 +1425,7 @@ private fun ShortsRail(shorts: ShortsState, page: Int, enabled: Boolean, accent:
     ) {
         ShortsRatingAction(
             enabled = enabled,
-            label = "Like",
+            label = str(R.string.rating_like),
             count = likeCount?.let { (if (estimatedLikeCount != null) "~" else "") + formatShortCount(it) },
             accent = accent,
             onClick = shorts::toggleLike,
@@ -1439,7 +1439,7 @@ private fun ShortsRail(shorts: ShortsState, page: Int, enabled: Boolean, accent:
         }
         ShortsRatingAction(
             enabled = enabled,
-            label = "Dislike",
+            label = str(R.string.rating_dislike),
             count = dislikeCount?.let { "~" + formatShortCount(it) },
             accent = accent,
             onClick = shorts::toggleDislike,
@@ -1449,10 +1449,10 @@ private fun ShortsRail(shorts: ShortsState, page: Int, enabled: Boolean, accent:
                 null, active = disliked, kind = Flourish.Pop, tint = Ink, size = 30.dp,
             )
         }
-        RailButton(enabled, "Comments", accent, onClick = shorts::openComments) {
+        RailButton(enabled, str(R.string.shorts_comments), accent, onClick = shorts::openComments) {
             Icon(YunoIcons.Lyrics, contentDescription = null, tint = Ink, modifier = Modifier.size(28.dp))
         }
-        RailButton(enabled, "Share", accent, onClick = {
+        RailButton(enabled, str(R.string.shorts_share), accent, onClick = {
             shareLink(context, "https://youtube.com/shorts/${item.id}", displayTitle)
         }) {
             Icon(SfIcons.Share, contentDescription = null, tint = Ink, modifier = Modifier.size(28.dp))
@@ -1471,7 +1471,7 @@ private fun ShortsRail(shorts: ShortsState, page: Int, enabled: Boolean, accent:
                 ) {
                     Icon(
                         if (subscribed) CheckGlyph else PlusGlyph,
-                        contentDescription = if (subscribed) "Subscribed" else "Subscribe",
+                        contentDescription = if (subscribed) str(R.string.shorts_unsubscribe) else str(R.string.shorts_subscribe),
                         tint = Color(0xFF141218),
                         modifier = Modifier.size(11.dp),
                     )
