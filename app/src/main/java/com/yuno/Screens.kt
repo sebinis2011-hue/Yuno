@@ -1,6 +1,7 @@
 package com.yuno
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -52,6 +53,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -108,16 +111,92 @@ fun HomeScreen(
         // The bar itself is the refresh control. Other feeds still use the circular indicator.
         BarPullRefresh(refreshing = lib.home.refreshing, onRefresh = lib.home::refresh, state = pullState) {
             Box(Modifier.fillMaxSize()) {
+                val featured = lib.home.videos.firstOrNull()
                 FeedList(
                     lib.home,
                     contentPadding.withTop(pageContentTop()),
                     onOpen,
-                    header = { item(key = "page-title") { LargePageBrandMark() } },
+                    header = {
+                        item(key = "page-title") { LargePageBrandMark() }
+                        featured?.let { video -> item(key = "home-featured") { HomeFeaturedCard(video, onOpen) } }
+                    },
                     scrollToTop = scrollToTop,
                     pullToRefresh = false,
                     listState = listState,
+                    videos = featured?.let { lib.home.videos.drop(1) },
                 )
                 PageTopFade(listState)
+            }
+        }
+    }
+}
+
+/**
+ * Home's first recommendation gets an image-led feature card. Its restrained tint is
+ * sampled from the thumbnail, so each visit has its own colour harmony without adding
+ * a separate artwork download or a heavyweight visual effect.
+ */
+@Composable
+private fun HomeFeaturedCard(video: VideoItem, onOpen: (VideoItem) -> Unit) {
+    val palette = rememberArtworkPalette(video.thumbnail)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = PageGutter)
+            .padding(top = 8.dp, bottom = 14.dp)
+            .clip(RoundedCornerShape(26.dp))
+            .background(palette.background)
+            .border(1.dp, palette.accent.copy(alpha = 0.24f), RoundedCornerShape(26.dp))
+            .clickable(onClick = { onOpen(video) }),
+    ) {
+        Box(Modifier.fillMaxWidth().height(232.dp)) {
+            Thumbnail(
+                video.thumbnail,
+                Modifier.fillMaxSize(),
+                radius = 0,
+                videoId = video.id,
+            )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                palette.background.copy(alpha = 0.22f),
+                                palette.background,
+                            ),
+                        ),
+                    ),
+            )
+            DurationPill(
+                video.durationSec,
+                Modifier.align(Alignment.TopEnd).padding(12.dp),
+                live = video.live,
+            )
+            Column(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+            ) {
+                Text(
+                    video.title,
+                    color = palette.onBackground,
+                    fontSize = 19.sp,
+                    lineHeight = 23.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(5.dp))
+                Text(
+                    metaLine(video.channel, video.views, video.uploaded),
+                    color = palette.onBackgroundVariant,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -220,14 +299,19 @@ private fun HomeChipPager(
                     val chip = chips[page]
                     val feed = if (chip.token == null) lib.home else lib.category(chip)
                     LaunchedEffect(chip.token) { feed.ensureLoaded() }
+                    val featured = feed.videos.firstOrNull()
                     FeedList(
                         feed,
                         contentPadding.withTop(0.dp),
                         onOpen,
-                        header = { item(key = "home-head") { Spacer(Modifier.height(headerDp)) } },
+                        header = {
+                            item(key = "home-head") { Spacer(Modifier.height(headerDp)) }
+                            featured?.let { video -> item(key = "home-featured") { HomeFeaturedCard(video, onOpen) } }
+                        },
                         scrollToTop = scrollToTop,
                         pullToRefresh = false,
                         listState = feed.scroll,
+                        videos = featured?.let { feed.videos.drop(1) },
                     )
                 }
             }.first().measure(constraints)
