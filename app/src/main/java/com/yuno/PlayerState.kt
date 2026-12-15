@@ -185,6 +185,7 @@ class PlayerState(private val scope: CoroutineScope) {
     var accountState by mutableStateOf<VideoAccountState?>(null)
         private set
     private var originalLike = LikeStatus.None
+    private val ratingWriter = RatingWriter()
     var inWatchLater by mutableStateOf(false)
         private set
     /** A short message after an account action fails (shown briefly over the player). */
@@ -319,7 +320,7 @@ class PlayerState(private val scope: CoroutineScope) {
         if (Account.signedIn) {
             scope.launch {
                 runCatching { InnerTube.videoState(item.id) }
-                    .onSuccess { if (current?.id == item.id) { accountState = it; originalLike = it.like } }
+                    .onSuccess { if (current?.id == item.id) { accountState = it; originalLike = it.like; ratingWriter.confirm(item.id, it.like) } }
                     .onFailure { Log.w(TAG, "account state for ${item.id}", it) }
             }
         }
@@ -529,7 +530,7 @@ class PlayerState(private val scope: CoroutineScope) {
         if (!Account.signedIn) return
         scope.launch {
             runCatching { InnerTube.videoState(item.id) }
-                .onSuccess { if (current?.id == item.id) { accountState = it; originalLike = it.like } }
+                .onSuccess { if (current?.id == item.id) { accountState = it; originalLike = it.like; ratingWriter.confirm(item.id, it.like) } }
                 .onFailure { Log.w(TAG, "account state for ${item.id}", it) }
         }
     }
@@ -553,8 +554,13 @@ class PlayerState(private val scope: CoroutineScope) {
         val next = if (before.like == target) LikeStatus.None else target
         accountState = before.copy(like = next)
         scope.launch {
-            runCatching { InnerTube.setLike(id, next) }
-                .onFailure { accountState = before; actionMessage = "Couldn't update your like." }
+            runCatching {
+                ratingWriter.write(id, before.like, next, call = { InnerTube.setLike(id, next) }) { confirmed ->
+                    if (current?.id == id && accountState?.like == next) {
+                        accountState = accountState?.copy(like = confirmed)
+                    }
+                }
+            }.onFailure { actionMessage = "Couldn't update your like." }
         }
     }
 
