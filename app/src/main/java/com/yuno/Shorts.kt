@@ -902,11 +902,21 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
     // ── Account ──
 
     private fun accountFor(id: String) {
-        if (!Account.signedIn || !accountAsked.add(id)) return
+        if (!Account.signedIn || id in accountStates || !accountAsked.add(id)) return
         scope.launch {
-            runCatching { InnerTube.videoState(id) }
-                .onSuccess { accountStates[id] = it; shortsRatingWriter.confirm(id, it.like) }
-                .onFailure { if (it !is CancellationException) { Log.w(TAG, "shorts: account state for $id", it); accountAsked.remove(id) } }
+            try {
+                val state = InnerTube.videoState(id)
+                if (isCommunityMetadataRelevant(id)) {
+                    accountStates[id] = state
+                    shortsRatingWriter.confirm(id, state.like)
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                Log.w(TAG, "shorts: account state for $id", error)
+            } finally {
+                // This is an in-flight guard, not a permanent history of every Short visited.
+                accountAsked.remove(id)
+            }
         }
     }
 
@@ -1000,6 +1010,16 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
         communityBranding.keys.toList().filterNot(keep::contains).forEach(communityBranding::remove)
         voteRetryAt.keys.toList().filterNot(keep::contains).forEach(voteRetryAt::remove)
         brandingRetryAt.keys.toList().filterNot(keep::contains).forEach(brandingRetryAt::remove)
+
+        // Account/video details are needed only around the pager. An endless Shorts session
+        // must not retain every account state, stream response, error and measured aspect forever.
+        accountStates.keys.toList().filterNot(keep::contains).forEach(accountStates::remove)
+        details.keys.toList().filterNot(keep::contains).forEach(details::remove)
+        failed.keys.toList().filterNot(keep::contains).forEach(failed::remove)
+        aspects.keys.toList().filterNot(keep::contains).forEach(aspects::remove)
+        detailJobs.entries.toList()
+            .filter { (id, job) -> id !in keep && !job.isActive }
+            .forEach { (id, _) -> detailJobs.remove(id) }
     }
 
     /** Sync Shorts to the signed-in account only when the user has enabled YouTube history sync. */
