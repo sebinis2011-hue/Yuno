@@ -301,7 +301,7 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
     val communityBranding = mutableStateMapOf<String, DeArrowBranding>()
     private val brandingRetryAt = HashMap<String, Long>()
     private val brandingJobs = HashMap<String, Job>()
-    private val watched = HashSet<String>()
+    private val historySyncGate = ShortsHistorySyncGate()
     /** Short notes ("Sign in to like Shorts."), shown by the app shell. */
     var onMessage: (String) -> Unit = {}
 
@@ -1002,11 +1002,26 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
         brandingRetryAt.keys.toList().filterNot(keep::contains).forEach(brandingRetryAt::remove)
     }
 
-    /** Watched Shorts join the account's history, as on YouTube (the start ping; no watch time). */
+    /** Sync Shorts to the signed-in account only when the user has enabled YouTube history sync. */
     private fun joinHistory(id: String) {
-        if (!Account.signedIn || !watched.add(id)) return
-        scope.launch(Dispatchers.IO) {
-            runCatching { InnerTube.startWatch(id) }.onFailure { Log.w(TAG, "shorts: history for $id", it) }
+        if (!historySyncGate.tryStart(
+                videoId = id,
+                signedIn = Account.signedIn,
+                syncEnabled = YouTubeHistorySync.enabled,
+                nowElapsedMs = SystemClock.elapsedRealtime(),
+            )
+        ) return
+        scope.launch {
+            var synced = false
+            try {
+                synced = withContext(Dispatchers.IO) { InnerTube.startWatch(id) != null }
+                if (!synced) Log.w(TAG, "shorts: YouTube did not provide history tracking for $id")
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                Log.w(TAG, "shorts: history for $id", error)
+            } finally {
+                historySyncGate.finish(id, synced, SystemClock.elapsedRealtime())
+            }
         }
     }
 
