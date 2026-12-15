@@ -1412,22 +1412,42 @@ private fun ShortsRail(shorts: ShortsState, page: Int, enabled: Boolean, accent:
     val account = shorts.accountStates[item.id]
     val liked = account?.like == LikeStatus.Like
     val disliked = account?.like == LikeStatus.Dislike
-    val exactLikeCount = details?.likes?.takeIf { it >= 0L }
     val communityVotesEnabled = VideoEnhancements.returnYouTubeDislike
-    val estimatedLikeCount = if (exactLikeCount == null && communityVotesEnabled) shorts.communityLikes[item.id]?.takeIf { it >= 0L } else null
-    val likeCount = exactLikeCount ?: estimatedLikeCount
-    val dislikeCount = if (communityVotesEnabled) shorts.communityDislikes[item.id]?.takeIf { it > 0L } else null
+    // Prefer RYD's community estimate when enabled; YouTube's exact count is the fallback.
+    val estimatedLikeCount = if (communityVotesEnabled) shorts.communityLikes[item.id]?.takeIf { it >= 0L } else null
+    val likeCount = estimatedLikeCount ?: details?.likes?.takeIf { it >= 0L }
+    val dislikeCount = if (communityVotesEnabled) shorts.communityDislikes[item.id]?.takeIf { it >= 0L } else null
     val subscribed = account?.subscribed == true
     Column(
         modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        RailButton(enabled, "Like", accent, onClick = shorts::toggleLike) {
+        ShortsRatingAction(
+            enabled = enabled,
+            label = "Like",
+            count = likeCount?.let { (if (estimatedLikeCount != null) "~" else "") + formatShortCount(it) },
+            accent = accent,
+            onClick = shorts::toggleLike,
+        ) {
             key(item.id, account != null) {
                 FlourishIcon(
                     if (liked) SfIcons.ThumbUpFill else SfIcons.ThumbUp,
                     null, active = liked, kind = Flourish.Pop, tint = Ink, size = 30.dp,
+                )
+            }
+        }
+        if (communityVotesEnabled) {
+            ShortsRatingAction(
+                enabled = enabled,
+                label = "Dislike",
+                count = dislikeCount?.let { "~" + formatShortCount(it) },
+                accent = accent,
+                onClick = shorts::toggleDislike,
+            ) {
+                FlourishIcon(
+                    if (disliked) SfIcons.ThumbDownFill else SfIcons.ThumbDown,
+                    null, active = disliked, kind = Flourish.Pop, tint = Ink, size = 30.dp,
                 )
             }
         }
@@ -1459,6 +1479,31 @@ private fun ShortsRail(shorts: ShortsState, page: Int, enabled: Boolean, accent:
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ShortsRatingAction(
+    enabled: Boolean,
+    label: String,
+    count: String?,
+    accent: Color,
+    onClick: () -> Unit,
+    icon: @Composable () -> Unit,
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        RailButton(enabled, label, accent, onClick, icon)
+        if (count != null) {
+            Text(
+                text = count,
+                color = Ink,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                textAlign = TextAlign.Center,
+                style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.75f), Offset(0f, 1f), 2f)),
+            )
         }
     }
 }
