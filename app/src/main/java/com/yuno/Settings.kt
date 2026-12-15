@@ -290,21 +290,21 @@ private fun PlaybackBody(player: PlayerState, search: SettingsSearch) {
         val repeatTitle = stringResource(R.string.settings_repeat_one_title)
         val repeatLine = stringResource(R.string.settings_repeat_one_line)
         row(repeatTitle, repeatLine, "repeat", "loop") {
-            ToggleRow(Icons.Rounded.RepeatOne, repeatTitle, repeatLine, RepeatPlayback.enabled) {
+            ToggleRow(SfIcons.Replay10, repeatTitle, repeatLine, RepeatPlayback.enabled) {
                 player.setRepeatOne(it)
             }
         }
         val rydTitle = stringResource(R.string.settings_ryd_title)
         val rydLine = stringResource(R.string.settings_ryd_line)
         row(rydTitle, rydLine, "return youtube dislike", "community votes") {
-            ToggleRow(Icons.Rounded.ThumbDown, rydTitle, rydLine, VideoEnhancements.returnYouTubeDislike) {
+            ToggleRow(SfIcons.ThumbDown, rydTitle, rydLine, VideoEnhancements.returnYouTubeDislike) {
                 player.setReturnYouTubeDislike(it)
             }
         }
         val deArrowTitle = stringResource(R.string.settings_dearrow_title)
         val deArrowLine = stringResource(R.string.settings_dearrow_line)
         row(deArrowTitle, deArrowLine, "community title", "thumbnail") {
-            ToggleRow(Icons.Rounded.Edit, deArrowTitle, deArrowLine, VideoEnhancements.deArrow) {
+            ToggleRow(SfIcons.Pencil, deArrowTitle, deArrowLine, VideoEnhancements.deArrow) {
                 player.setDeArrow(it)
             }
         }
