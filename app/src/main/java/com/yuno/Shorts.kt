@@ -182,6 +182,23 @@ private const val CommunityMetadataAhead = 5
 /** Each short's player loads it whole (a short is ≤ 3 min), within this much memory. */
 private const val ShortBufferBytes = 20 * 1024 * 1024
 private const val ShortBufferMs = 180_000
+
+/** Recent-ID memory only: old pages are behind the pager and cannot be banked again. */
+internal class BoundedIdSet(private val capacity: Int) : LinkedHashSet<String>() {
+    init { require(capacity > 0) }
+
+    override fun add(element: String): Boolean {
+        val alreadyPresent = remove(element)
+        super.add(element)
+        while (size > capacity) {
+            val oldest = iterator()
+            if (!oldest.hasNext()) break
+            oldest.next()
+            oldest.remove()
+        }
+        return !alreadyPresent
+    }
+}
 /**
  * A waiting short loads this much at first: enough to start at once when swiped to. It loads in
  * full only once the shorts before it have (2026-10-29: loading the next short only after the
@@ -255,10 +272,10 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
     private val app = context.applicationContext
 
     /** Shorts seen this session (on screen at least once): never banked, never offered again. */
-    private val viewed = HashSet<String>()
+    private val viewed = BoundedIdSet(2_048)
     private var bankJob: Job? = null
     private var bankingId: String? = null
-    private val bankFailed = HashSet<String>()
+    private val bankFailed = BoundedIdSet(1_024)
     /** The app's own video is waiting on the network (set by the shell); the bank holds off then. */
     var mainBusy: () -> Boolean = { false }
 
@@ -888,7 +905,10 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
         pool.clear()
         assigned.clear()
         glassFrames.clear()
+        videoRects.clear()
         samples.clear()
+        flips.clear()
+        sampledAt.clear()
     }
 
     /** A page left the pager: its glass sample goes with it. */
@@ -896,6 +916,7 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
         videoRects.remove(page)
         glassFrames.remove(page)
         samples.remove(page)
+        flips.remove(page)
         sampledAt.remove(page)
     }
 
