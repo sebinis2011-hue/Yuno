@@ -134,6 +134,20 @@ class VideoEnhancementSchedulerTest {
         )
     }
 
+    @Test fun transientRetryAndPriorityMapsStayBounded() {
+        val retries = LinkedHashMap<String, Long>()
+        val priorities = LinkedHashMap<String, Int>()
+        repeat(VideoEnhancementScheduler.MAX_TRANSIENT_ENTRIES * 3) { index ->
+            putBounded(retries, "retry-$index", index.toLong(), VideoEnhancementScheduler.MAX_TRANSIENT_ENTRIES)
+            putBounded(priorities, "priority-$index", index, VideoEnhancementScheduler.MAX_TRANSIENT_ENTRIES)
+        }
+        assertEquals(VideoEnhancementScheduler.MAX_TRANSIENT_ENTRIES, retries.size)
+        assertEquals(VideoEnhancementScheduler.MAX_TRANSIENT_ENTRIES, priorities.size)
+        assertFalse(retries.containsKey("retry-0"))
+        assertFalse(priorities.containsKey("priority-0"))
+        assertEquals(1535L, retries["retry-1535"])
+    }
+
     @Test fun cacheIsNotTrustedWhenDeviceClockMovesBackwards() {
         assertFalse(
             VideoEnhancementScheduler.isCacheFresh(
