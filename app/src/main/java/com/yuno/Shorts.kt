@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.positionChange
@@ -30,6 +31,7 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -1256,7 +1258,7 @@ fun ShortsScreen(
 
 /** Like, comments, share and the channel, down the right edge above the tab bar. */
 @Composable
-private fun ShortsRail(shorts: ShortsState, page: Int, enabled: Boolean, modifier: Modifier = Modifier) {
+private fun ShortsRail(shorts: ShortsState, page: Int, enabled: Boolean, accent: Color, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val item = shorts.items.getOrNull(page) ?: return
     val details = shorts.details[item.id]
@@ -1268,7 +1270,7 @@ private fun ShortsRail(shorts: ShortsState, page: Int, enabled: Boolean, modifie
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        RailButton(enabled, "Like", onClick = shorts::toggleLike) {
+        RailButton(enabled, "Like", accent, onClick = shorts::toggleLike) {
             key(item.id, account != null) {
                 FlourishIcon(
                     if (liked) SfIcons.ThumbUpFill else SfIcons.ThumbUp,
@@ -1276,10 +1278,10 @@ private fun ShortsRail(shorts: ShortsState, page: Int, enabled: Boolean, modifie
                 )
             }
         }
-        RailButton(enabled, "Comments", onClick = shorts::openComments) {
+        RailButton(enabled, "Comments", accent, onClick = shorts::openComments) {
             Icon(YunoIcons.Lyrics, contentDescription = null, tint = Ink, modifier = Modifier.size(28.dp))
         }
-        RailButton(enabled, "Share", onClick = {
+        RailButton(enabled, "Share", accent, onClick = {
             shareLink(context, "https://youtube.com/shorts/${item.id}", details?.item?.title ?: "")
         }) {
             Icon(SfIcons.Share, contentDescription = null, tint = Ink, modifier = Modifier.size(28.dp))
@@ -1309,9 +1311,12 @@ private fun ShortsRail(shorts: ShortsState, page: Int, enabled: Boolean, modifie
 }
 
 @Composable
-private fun RailButton(enabled: Boolean, label: String, onClick: () -> Unit, content: @Composable () -> Unit) {
+private fun RailButton(enabled: Boolean, label: String, accent: Color, onClick: () -> Unit, content: @Composable () -> Unit) {
     Box(
-        Modifier.size(48.dp).pressable(enabled = enabled, onClick = onClick).semanticsLabel(label),
+        Modifier.size(48.dp).clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.26f))
+            .border(1.dp, accent.copy(alpha = 0.52f), CircleShape)
+            .pressable(enabled = enabled, onClick = onClick).semanticsLabel(label),
         contentAlignment = Alignment.Center,
     ) { content() }
 }
@@ -1332,6 +1337,7 @@ private fun ShortsPager(shorts: ShortsState, overlayBottom: Dp, barProgress: () 
 @Composable
 private fun ShortPage(shorts: ShortsState, page: Int, overlayBottom: Dp, barProgress: () -> Float) {
     val item = shorts.items.getOrNull(page) ?: return
+    val artworkPalette = rememberArtworkPalette(item.thumbnail)
     val details = shorts.details[item.id]
     val failure = shorts.failed[item.id]
     val aspect = shorts.aspects[item.id] ?: details?.aspect ?: (9f / 16f)
@@ -1479,8 +1485,8 @@ private fun ShortPage(shorts: ShortsState, page: Int, overlayBottom: Dp, barProg
                     val ends = CornerRadius(thick / 2f)
                     val fill = if (shorts.index == page) shorts.progress else 0f
                     drawRoundRect(Color.White.copy(alpha = 0.3f), Offset(0f, top), Size(size.width, thick), ends)
-                    drawRoundRect(Ink, Offset(0f, top), Size(size.width * fill, thick), ends)
-                    if (swell > 0f) drawCircle(Ink, LineKnob.toPx() * swell, Offset(size.width * fill, size.height / 2f))
+                    drawRoundRect(artworkPalette.accent, Offset(0f, top), Size(size.width * fill, thick), ends)
+                    if (swell > 0f) drawCircle(artworkPalette.accent, LineKnob.toPx() * swell, Offset(size.width * fill, size.height / 2f))
                 },
         )
         when {
@@ -1498,7 +1504,7 @@ private fun ShortPage(shorts: ShortsState, page: Int, overlayBottom: Dp, barProg
         )
         if (!shorts.commentsOpen) {
             ShortsRail(
-                shorts, page, enabled = onScreen,
+                shorts, page, enabled = onScreen, accent = artworkPalette.accent,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = overlayBottom),
             )
         }
