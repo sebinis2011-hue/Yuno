@@ -234,14 +234,14 @@ object VideoEnhancements {
     private const val KEY_DEARROW = "enhancement_dearrow"
     private var prefs: SharedPreferences? = null
 
-    var returnYouTubeDislike by mutableStateOf(true)
+    var returnYouTubeDislike by mutableStateOf(false)
         private set
     var deArrow by mutableStateOf(true)
         private set
 
     fun init(context: Context) {
         prefs = context.getSharedPreferences("playback", Context.MODE_PRIVATE)
-        returnYouTubeDislike = prefs?.getBoolean(KEY_RYD, true) != false
+        returnYouTubeDislike = prefs?.getBoolean(KEY_RYD, false) == true
         deArrow = prefs?.getBoolean(KEY_DEARROW, true) != false
     }
 
