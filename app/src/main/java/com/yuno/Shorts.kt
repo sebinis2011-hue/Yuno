@@ -1462,7 +1462,7 @@ private fun ShortsRail(shorts: ShortsState, page: Int, enabled: Boolean, accent:
         ShortsRatingAction(
             enabled = enabled,
             label = str(R.string.rating_like),
-            count = likeCount?.let { (if (estimatedLikeCount != null) "~" else "") + formatShortCount(it) },
+            count = likeCount?.let { (if (estimatedLikeCount != null) "~" else "") + formatShortCount(it, countLocale) },
             accent = accent,
             onClick = shorts::toggleLike,
         ) {
