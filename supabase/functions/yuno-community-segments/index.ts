@@ -138,7 +138,7 @@ async function listSegments(videoId: string) {
   });
 }
 
-async function submitSegment(body: Record<string, unknown>, submitterHash: string) {
+async function submitSegment(body: Record<string, unknown>, submitterHash: string, submitterIpHash: string) {
   const input = validSegmentInput(body);
   if (!input) return json({ error: "Invalid segment data" }, 400);
 
@@ -196,15 +196,16 @@ async function submitSegment(body: Record<string, unknown>, submitterHash: strin
 
   const { error: confirmationError } = await admin
     .from("yuno_segment_confirmations")
-    .upsert(
-      { segment_id: segment.id, contributor_hash: submitterHash },
-      { onConflict: "segment_id,contributor_hash", ignoreDuplicates: true },
-    );
-  if (confirmationError) throw confirmationError;
+    .insert({
+      segment_id: segment.id,
+      contributor_hash: submitterHash,
+      contributor_ip_hash: submitterIpHash,
+    });
+  if (confirmationError && confirmationError.code !== "23505") throw confirmationError;
 
   const { count, error: countError } = await admin
     .from("yuno_segment_confirmations")
-    .select("contributor_hash", { count: "exact", head: true })
+    .select("contributor_ip_hash", { count: "exact", head: true })
     .eq("segment_id", segment.id);
   if (countError) throw countError;
 
@@ -258,7 +259,7 @@ async function voteSegment(body: Record<string, unknown>, voterHash: string) {
   return json({ segmentId, votesUp, votesDown });
 }
 
-async function reportSegment(body: Record<string, unknown>, reporterHash: string) {
+async function reportSegment(body: Record<string, unknown>, reporterHash: string, reporterIpHash: string) {
   const segmentId = typeof body.segmentId === "string" ? body.segmentId : "";
   const reason = typeof body.reason === "string" ? body.reason : "";
   const details = typeof body.details === "string" ? body.details.trim().slice(0, 500) : "";
@@ -276,12 +277,18 @@ async function reportSegment(body: Record<string, unknown>, reporterHash: string
 
   const { error } = await admin
     .from("yuno_segment_reports")
-    .insert({ segment_id: segmentId, reporter_hash: reporterHash, reason, details });
+    .insert({
+      segment_id: segmentId,
+      reporter_hash: reporterHash,
+      reporter_ip_hash: reporterIpHash,
+      reason,
+      details,
+    });
   if (error && error.code !== "23505") throw error;
 
   const { count, error: countError } = await admin
     .from("yuno_segment_reports")
-    .select("id", { count: "exact", head: true })
+    .select("reporter_ip_hash", { count: "exact", head: true })
     .eq("segment_id", segmentId);
   if (countError) throw countError;
 
@@ -333,9 +340,9 @@ Deno.serve(async (req: Request) => {
       if (!VIDEO_ID.test(videoId)) return json({ error: "Invalid video ID" }, 400);
       return json({ segments: await listSegments(videoId) });
     }
-    if (action === "submit") return await submitSegment(body, identity.deviceHash);
+    if (action === "submit") return await submitSegment(body, identity.deviceHash, identity.ipHash);
     if (action === "vote") return await voteSegment(body, identity.deviceHash);
-    return await reportSegment(body, identity.deviceHash);
+    return await reportSegment(body, identity.deviceHash, identity.ipHash);
   } catch (error) {
     if (error instanceof BadRequest) return json({ error: error.message }, 400);
     console.error("yuno-community-segments request failed", error);
