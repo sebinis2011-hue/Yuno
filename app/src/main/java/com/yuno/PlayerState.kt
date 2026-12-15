@@ -499,9 +499,18 @@ class PlayerState(private val scope: CoroutineScope) {
     val segments: List<SponsorBlock.Segment>
         get() = current?.id?.let { SponsorBlock.forUi[it] }.orEmpty()
 
+    /** Segments visible under their own source-specific settings. */
+    val visibleSegments: List<SponsorBlock.Segment>
+        get() = SponsorBlock.visibleSegments(
+            segments,
+            sponsorBlockEnabled = SponsorBlock.enabled,
+            communitySegmentsEnabled = MediaFeatureSettings.communitySponsorSegmentsEnabled,
+            localSuggestionsEnabled = MediaFeatureSettings.localSponsorDetectionEnabled,
+        )
+
     /** The "Ask" segment playback is inside right now, if any — drives the Skip pill. */
     val askSegment: SponsorBlock.Segment?
-        get() = if (!SponsorBlock.enabled) null else segments.firstOrNull {
+        get() = visibleSegments.firstOrNull {
             it.action == SponsorBlock.Action.Button && positionMs in it.startMs until it.endMs - 500
         }
 
