@@ -30,7 +30,7 @@ internal class RatingWriter {
                 confirmed[videoId] = target
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
-            } catch (error: Throwable) {
+            } catch (error: Exception) {
                 rollback(confirmed[videoId] ?: before)
                 throw error
             }
