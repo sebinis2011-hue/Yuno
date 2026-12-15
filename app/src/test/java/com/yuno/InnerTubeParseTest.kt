@@ -224,6 +224,17 @@ class InnerTubeParseTest {
         page.videos.forEach { assertTrue("title for ${it.id}", it.title.isNotBlank()) }
     }
 
+    @Test fun promotedShortsAreFilteredFromTheReelSequence() {
+        val root = JSONObject(
+            """{"entries":[
+                {"command":{"reelWatchEndpoint":{"videoId":"abcdefghijk","adClientParams":{"isAd":true}}}},
+                {"command":{"reelWatchEndpoint":{"videoId":"lmnopqrstuv","adClientParams":{"isAd":false}}}}
+            ]}""",
+        )
+        val page = InnerTube.parseShorts(root)
+        assertEquals(listOf("lmnopqrstuv"), page.videos.map { it.id })
+    }
+
     @Test fun viewCounts() {
         assertEquals(1_234_567L, InnerTube.parseViews("1,234,567 views"))
         assertEquals(1_200_000L, InnerTube.parseViews("1.2M views"))
