@@ -537,9 +537,18 @@ fun LibraryScreen(
 
 @Composable
 private fun HistoryCard(video: VideoItem, onClick: () -> Unit) {
+    val palette = rememberArtworkPalette(video.thumbnail)
     val menu = LocalVideoMenu.current
     val anchor = rememberVideoAnchor(FeedVideoThumbRadius.dp)
-    Column(Modifier.width(168.dp).prefetchOnPress(video.id).pressable(pressedScale = 0.97f, lift = true, onLongClick = { menu(video) }, onClick = { anchor.play(onClick) })) {
+    Column(
+        Modifier.width(168.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(palette.background)
+            .border(1.dp, palette.accent.copy(alpha = 0.24f), RoundedCornerShape(22.dp))
+            .padding(8.dp)
+            .prefetchOnPress(video.id)
+            .pressable(pressedScale = 0.97f, lift = true, onLongClick = { menu(video) }, onClick = { anchor.play(onClick) }),
+    ) {
         Box(Modifier.videoAnchor(anchor)) {
             Thumbnail(video.thumbnail, Modifier.fillMaxWidth().aspectRatio(16f / 9f), radius = FeedVideoThumbRadius, videoId = video.id)
             DurationPill(video.durationSec, Modifier.align(Alignment.BottomEnd).padding(6.dp), small = true, live = video.live)
@@ -547,7 +556,7 @@ private fun HistoryCard(video: VideoItem, onClick: () -> Unit) {
         Spacer(Modifier.height(7.dp))
         FadingTitle(
             text = video.title,
-            style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Bold, lineHeight = 16.sp),
+            style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Bold, lineHeight = 16.sp, color = palette.onBackground),
         )
     }
 }
@@ -556,6 +565,8 @@ private fun HistoryCard(video: VideoItem, onClick: () -> Unit) {
 private fun PlaylistTile(playlist: PlaylistRef, modifier: Modifier, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(26.dp)
+    val artwork = rememberArtworkPalette(playlist.thumbnail)
+    val hasArtwork = playlist.thumbnail != null
     val (icon, tone) = when (playlist.id) {
         "WL" -> SfIcons.Clock to c.primaryContainer
         "LL" -> SfIcons.ThumbUpFill to c.tertiaryContainer
@@ -566,7 +577,8 @@ private fun PlaylistTile(playlist: PlaylistRef, modifier: Modifier, onClick: () 
             .height(132.dp)
             .pressable(pressedScale = 0.97f, onClick = onClick)
             .clip(shape)
-            .background(c.surfaceContainerLow)
+            .background(if (hasArtwork) artwork.background else c.surfaceContainerLow)
+            .border(1.dp, if (hasArtwork) artwork.accent.copy(alpha = 0.24f) else c.outlineVariant.copy(alpha = 0.5f), shape)
             .padding(14.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -578,8 +590,8 @@ private fun PlaylistTile(playlist: PlaylistRef, modifier: Modifier, onClick: () 
             }
         }
         Column {
-            Text(playlist.title, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            playlist.subtitle?.let { Text(it, color = c.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
+            Text(playlist.title, color = if (hasArtwork) artwork.onBackground else c.onSurface, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            playlist.subtitle?.let { Text(it, color = if (hasArtwork) artwork.onBackgroundVariant else c.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
         }
     }
 }
