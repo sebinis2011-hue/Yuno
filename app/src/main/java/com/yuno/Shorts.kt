@@ -1566,15 +1566,15 @@ private fun ShortsRatingAction(
 internal fun formatShortCount(value: Long, locale: java.util.Locale): String {
     if (locale.language == "ja") {
         return when {
-            value >= 100_000_000 -> String.format(java.util.Locale.ROOT, "%.1f億", value / 100_000_000.0).removeSuffix(".0億")
-            value >= 10_000 -> String.format(java.util.Locale.ROOT, "%.1f万", value / 10_000.0).removeSuffix(".0万")
+            value >= 100_000_000 -> String.format(java.util.Locale.ROOT, "%.1f億", value / 100_000_000.0).replace(".0億", "億")
+            value >= 10_000 -> String.format(java.util.Locale.ROOT, "%.1f万", value / 10_000.0).replace(".0万", "万")
             else -> value.toString()
         }
     }
     return when {
-        value >= 1_000_000 -> String.format(java.util.Locale.ROOT, "%.1fM", value / 1_000_000.0).removeSuffix(".0M")
+        value >= 1_000_000 -> String.format(java.util.Locale.ROOT, "%.1fM", value / 1_000_000.0).replace(".0M", "M")
         value >= 10_000 -> "${value / 1_000}K"
-        value >= 1_000 -> String.format(java.util.Locale.ROOT, "%.1fK", value / 1_000.0).removeSuffix(".0K")
+        value >= 1_000 -> String.format(java.util.Locale.ROOT, "%.1fK", value / 1_000.0).replace(".0K", "K")
         else -> value.toString()
     }
 }
