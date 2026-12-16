@@ -471,7 +471,12 @@ fun LibraryScreen(
             item(key = "page-title") { LargePageTitle("Library", fontSize = LargePageTitleCompactFontSize) }
             item(key = "historyTitle") { SectionTitle("History") }
             item(key = "history") {
-                val history = if (signedIn) lib.history.videos else localHistory
+                // Keep this device's playback history visible while signed in too.
+                // YouTube's account history can be empty, delayed, or unavailable.
+                val history = if (signedIn) {
+                    (localHistory + lib.history.videos.filterNot { remote -> localHistory.any { it.id == remote.id } })
+                        .distinctBy { it.id }
+                } else localHistory
                 when {
                     history.isNotEmpty() -> LazyRow(
                         contentPadding = PaddingValues(horizontal = PageGutter),
