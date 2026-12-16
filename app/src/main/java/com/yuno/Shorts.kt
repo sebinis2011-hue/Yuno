@@ -757,7 +757,14 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
         val duration = now?.exo?.duration ?: 0L
         progress = scrub ?: if (now != null && duration > 0) (now.exo.currentPosition.toFloat() / duration).coerceIn(0f, 1f) else 0f
         accountFor(curId)
-        if (playing) joinHistory(curId)
+        if (playing) {
+            // Record locally only after playback really starts, not when a Short is merely prefetched.
+            val watchedItem = details[curId]?.item ?: items.getOrNull(cur)
+            if (watchedItem != null && WatchHistory.videos.firstOrNull()?.id != curId) {
+                WatchHistory.record(watchedItem)
+            }
+            joinHistory(curId)
+        }
     }
 
     /**
@@ -847,6 +854,11 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
                 .onSuccess {
                     Log.i(TAG, "shorts: links for $id in ${SystemClock.elapsedRealtime() - startedAt} ms")
                     details[id] = it
+                    // Replace the lightweight feed row with full metadata if this Short
+                    // has already entered the local watch history.
+                    if (WatchHistory.videos.any { watched -> watched.id == id }) {
+                        WatchHistory.record(it.item)
+                    }
                     poke()
                 }
                 .onFailure {
