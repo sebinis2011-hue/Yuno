@@ -529,8 +529,7 @@ object LocalVideoSponsorOcr {
                 bitmap.recycle()
                 inFlight = false
                 LocalMediaAnalysisGate.release()
-            }.getOrNull()?.
-            .addOnSuccessListener { vision ->
+            }.getOrNull()?.addOnSuccessListener { vision ->
                 val recognised = vision.textBlocks
                     .flatMap { block -> block.lines }
                     .joinToString(" ") { it.text }
