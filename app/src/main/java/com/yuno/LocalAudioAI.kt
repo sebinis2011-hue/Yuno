@@ -540,8 +540,8 @@ object LocalVideoSponsorOcr {
                     SponsorBlock.addLocalSuggestions(videoId, LocalSponsorDetector.detect(listOf(cue)))
                 }
             }
-            .addOnFailureListener { android.util.Log.w("YunoVideoAI", "Frame OCR failed", it) }
-            .addOnCompleteListener {
+            ?.addOnFailureListener { android.util.Log.w("YunoVideoAI", "Frame OCR failed", it) }
+            ?.addOnCompleteListener {
                 bitmap.recycle()
                 inFlight = false
                 LocalMediaAnalysisGate.release()
