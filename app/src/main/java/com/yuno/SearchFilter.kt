@@ -177,8 +177,9 @@ fun parseYoutubeTarget(raw: String): YoutubeTarget? {
     val text = raw.trim()
     if (!text.contains("youtu", ignoreCase = true)) return null
     val uri = runCatching { Uri.parse(text) }.getOrNull() ?: return null
-    val host = uri.host?.lowercase().orEmpty()
-    if (host != "youtu.be" && !host.endsWith("youtube.com") && !host.endsWith("youtube-nocookie.com")) return null
+    val host = uri.host?.lowercase()?.removePrefix("www.")?.removePrefix("m.")?.removePrefix("music.").orEmpty()
+    // Exact host allow-list: suffix checks also accept lookalike domains such as youtube.com.attacker.tld.
+    if (host !in setOf("youtu.be", "youtube.com", "youtube-nocookie.com")) return null
     val path = uri.path.orEmpty()
     if (path.startsWith("/shorts/")) {
         return path.removePrefix("/shorts/").substringBefore('/').takeIf { it.length == 11 }?.let { YoutubeTarget.Short(it) }
