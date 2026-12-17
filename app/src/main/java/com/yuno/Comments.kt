@@ -284,6 +284,12 @@ fun CommentsCard(state: CommentsState, onOpen: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(24.dp)
     val first = state.comments.firstOrNull()
+    val shieldSettings = YunoShieldPreferences.settings
+    val previewAssessment = first?.let { YunoShield.assess(it.text, shieldSettings) }
+    val previewHidden = shieldSettings.enabled && shieldSettings.mode == YunoShield.Mode.VIEWER &&
+        previewAssessment?.action == YunoShield.Action.HIDE_LOCALLY
+    val previewSoftened = shieldSettings.enabled && shieldSettings.mode == YunoShield.Mode.VIEWER &&
+        previewAssessment?.action == YunoShield.Action.SOFTEN
     Column(
         modifier = Modifier
             .padding(top = 16.dp)
@@ -306,7 +312,11 @@ fun CommentsCard(state: CommentsState, onOpen: () -> Unit) {
                 ChannelAvatar(first.avatar, first.author, size = 30)
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    text = first.text,
+                    text = when {
+                        previewHidden -> stringResource(R.string.settings_shield_hidden_comment)
+                        previewSoftened -> stringResource(R.string.settings_shield_softened_comment)
+                        else -> first.text
+                    },
                     color = c.onSurfaceVariant,
                     fontSize = 13.5.sp,
                     lineHeight = 19.sp,
