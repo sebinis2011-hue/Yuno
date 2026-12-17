@@ -999,20 +999,28 @@ object InnerTube {
      * Home (so the sequence is yours); else, or with none there, one from a public "shorts"
      * search — the sequence then works anonymously (checked 2026-10-28). The seed plays first.
      */
-    suspend fun shorts(token: String? = null): FeedPage = withContext(Dispatchers.IO) {
+    suspend fun shorts(token: String? = null, excludedIds: Set<String> = emptySet()): FeedPage = withContext(Dispatchers.IO) {
         if (token != null) return@withContext parseShorts(postAny("reel/reel_watch_sequence", JSONObject().put("sequenceParams", token)))
-        val seed = shortsSeed() ?: throw IOException("YouTube didn't offer any Shorts right now.")
+        val seed = shortsSeed(excludedIds) ?: throw IOException("YouTube didn't offer any new Shorts right now.")
         val page = parseShorts(postAny("reel/reel_watch_sequence", JSONObject().put("sequenceParams", reelSequenceParams(seed))))
         page.copy(videos = listOf(shortItem(seed, null)) + page.videos.filter { it.id != seed })
     }
 
-    private fun shortsSeed(): String? {
+    /**
+     * Starts a fresh reel sequence when YouTube's continuation ends. Prefer a seed not already
+     * present in the active feed, and randomize signed-in Home seeds instead of restarting at
+     * the same first Short every time.
+     */
+    private fun shortsSeed(excludedIds: Set<String>): String? {
         if (Account.signedIn) {
-            runCatching { reelIds(post("browse", JSONObject().put("browseId", "FEwhat_to_watch"))).firstOrNull() }
-                .getOrNull()?.let { return it }
+            val homeSeeds = runCatching {
+                reelIds(post("browse", JSONObject().put("browseId", "FEwhat_to_watch")))
+            }.getOrNull().orEmpty()
+            homeSeeds.filterNot { it in excludedIds }.randomOrNull()?.let { return it }
         }
-        // A different public short each time, so the generic feed doesn't always start the same way.
-        return reelIds(postAny("search", JSONObject().put("query", "shorts"))).take(10).randomOrNull()
+        val publicSeeds = reelIds(postAny("search", JSONObject().put("query", "shorts")))
+        return publicSeeds.filterNot { it in excludedIds }.take(20).randomOrNull()
+            ?: publicSeeds.randomOrNull()
     }
 
     /** Every short a response links to (Home's Shorts shelf, search results), in order. */
