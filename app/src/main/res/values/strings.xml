@@ -36,7 +36,7 @@
     <string name="settings_shield_enable">Enable local protection</string>
     <string name="settings_shield_enable_line">Analyze visible YouTube comments on this device only.</string>
     <string name="settings_shield_mode">Protection mode</string>
-    <string name="settings_shield_mode_line">Choose personal filtering or a review queue for your own channel.</string>
+    <string name="settings_shield_mode_line">Viewer mode filters locally. Channel-owner mode only creates local review suggestions; channel ownership is not verified and YouTube moderation is not connected.</string>
     <string name="settings_shield_viewer">Viewer</string>
     <string name="settings_shield_owner">Channel owner</string>
     <string name="settings_shield_harassment">Hide explicit threats and harassment</string>
