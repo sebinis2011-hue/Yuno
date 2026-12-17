@@ -611,6 +611,8 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
                     releasePlayers()
                     items = page.videos
                     next = page.next
+                    pendingFresh = page.next == null
+                    moreFailedAt = if (pendingFresh) SystemClock.elapsedRealtime() else 0L
                     index = 0
                     feedVersion++
                     ShortsBank.setNext(next)
@@ -636,9 +638,16 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
             runCatching { more?.invoke(token) ?: InnerTube.shorts(token) }
                 .onSuccess { page ->
                     val seen = items.mapTo(HashSet()) { it.id }
-                    items = items + page.videos.filter { seen.add(it.id) }
+                    val freshVideos = page.videos.filter { seen.add(it.id) }
+                    items = items + freshVideos
                     next = page.next
                     if (more == null) ShortsBank.setNext(next)
+                    // A reel sequence can end normally without an error or another continuation.
+                    // Start a new sequence with a different seed instead of leaving the pager stranded.
+                    if (next == null) {
+                        pendingFresh = true
+                        moreFailedAt = SystemClock.elapsedRealtime()
+                    }
                 }
                 .onFailure {
                     if (it is CancellationException) throw it
@@ -654,18 +663,33 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
 
     /** The kept token failed: a fresh sequence (new seed) goes after what's there. */
     private fun appendFresh() {
-        if (loading) return
+        if (loading || SystemClock.elapsedRealtime() - moreFailedAt < 10_000L) return
         pendingFresh = false
         loading = true
         pageJob = scope.launch {
-            runCatching { InnerTube.shorts() }
+            runCatching {
+                val existingIds = items.mapTo(HashSet()) { it.id }
+                InnerTube.shorts(excludedIds = existingIds)
+            }
                 .onSuccess { page ->
                     val seen = items.mapTo(HashSet()) { it.id }
-                    items = items + page.videos.filter { seen.add(it.id) }
+                    val freshVideos = page.videos.filter { seen.add(it.id) }
+                    items = items + freshVideos
                     next = page.next
                     ShortsBank.setNext(next)
+                    // If YouTube returned only repeats, back off and try another seed later.
+                    // This prevents a tight request loop while preserving the endless pager.
+                    pendingFresh = next == null
+                    if (pendingFresh || freshVideos.isEmpty()) {
+                        moreFailedAt = SystemClock.elapsedRealtime()
+                    }
                 }
-                .onFailure { if (it is CancellationException) throw it; Log.w(TAG, "shorts: fresh sequence failed", it) }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    Log.w(TAG, "shorts: fresh sequence failed", it)
+                    pendingFresh = true
+                    moreFailedAt = SystemClock.elapsedRealtime()
+                }
             loading = false
         }
     }
