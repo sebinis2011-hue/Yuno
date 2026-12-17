@@ -83,4 +83,11 @@
     <string name="settings_video_ocr_title">Detectar texto de patrocinio en el vídeo</string>
     <string name="settings_video_ocr_line">Analizar fotogramas localmente para encontrar etiquetas de patrocinio en pantalla. No se suben fotogramas ni audio.</string>
 
+    <string name="settings_repeat_one_title">Repetir el vídeo actual</string>
+    <string name="settings_repeat_one_line">Reinicia automáticamente este vídeo al terminar, indefinidamente</string>
+    <string name="settings_ryd_title">Return YouTube Dislike</string>
+    <string name="settings_ryd_line">Mostrar los «no me gusta» estimados por la comunidad junto al botón</string>
+    <string name="settings_dearrow_title">Títulos y miniaturas de DeArrow</string>
+    <string name="settings_dearrow_line">Usar títulos y miniaturas fiables enviados por la comunidad en el reproductor</string>
+    <string name="settings_community_enhancements_credit">Los «no me gusta» son estimaciones de Return YouTube Dislike. Los títulos y miniaturas comunitarios proceden de DeArrow. Estos servicios reciben el ID público del vídeo; Yuno no envía los datos de tu cuenta.</string>
 </resources>

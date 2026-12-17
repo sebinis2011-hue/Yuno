@@ -331,10 +331,19 @@ private data class TimedAudioTranscription(
     val cues: List<CaptionCue>,
 )
 
+/**
+ * Whisper's ONNX runtime and ML Kit OCR must not infer at the same time on memory-limited phones.
+ * Both engines use native allocations that are not fully represented by the Java heap.
+ */
+private object LocalMediaAnalysisGate {
+    private val busy = AtomicBoolean(false)
+    fun tryAcquire(): Boolean = busy.compareAndSet(false, true)
+    fun release() { busy.set(false) }
+}
+
 /** Offline Whisper output feeds local lyrics and an independent local sponsor heuristic. */
 object LocalAudioAi {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val inferenceRunning = AtomicBoolean(false)
     @Volatile private var recognizer: OfflineRecognizer? = null
 
     fun submit(
@@ -347,8 +356,8 @@ object LocalAudioAi {
         if (!WhisperTinyModelManager.installed || !MediaFeatureSettings.audioAnalysisCaptureEnabled) return
         // Never queue multiple model runs: on a slower phone, dropping a chunk is safer
         // than retaining seconds of decoded audio and building an unbounded backlog.
-        if (!inferenceRunning.compareAndSet(false, true)) {
-            android.util.Log.d("YunoAudioAI", "Whisper busy; dropping one audio chunk")
+        if (!LocalMediaAnalysisGate.tryAcquire()) {
+            android.util.Log.d("YunoAudioAI", "Local analysis busy; dropping one audio chunk")
             return
         }
         scope.launch {
@@ -370,7 +379,7 @@ object LocalAudioAi {
                     )
                 }
             } finally {
-                inferenceRunning.set(false)
+                LocalMediaAnalysisGate.release()
             }
         }
     }
@@ -409,7 +418,8 @@ object LocalAudioAi {
                     enableSegmentTimestamps = true,
                 ),
                 tokens = File(dir, "tiny-tokens.txt").absolutePath,
-                numThreads = minOf(3, Runtime.getRuntime().availableProcessors().coerceAtLeast(1)),
+                // Keep native ONNX allocations and CPU contention low while Media3 is decoding.
+                numThreads = 1,
                 debug = false,
                 provider = "cpu",
                 modelType = "whisper",
@@ -498,16 +508,28 @@ object LocalVideoSponsorOcr {
         val now = SystemClock.elapsedRealtime()
         if (inFlight || now - lastSampleMs < MIN_SAMPLE_GAP_MS) return
         if (!view.isAvailable || view.width < 2 || view.height < 2) return
-
+        // Whisper owns the native-analysis slot while decoding. Skip this frame rather than
+        // running ML Kit concurrently and creating a native-memory spike.
+        if (!LocalMediaAnalysisGate.tryAcquire()) return
+        inFlight = true
         val scale = min(1f, MAX_EDGE.toFloat() / maxOf(view.width, view.height))
         val width = (view.width * scale).toInt().coerceAtLeast(1)
         val height = (view.height * scale).toInt().coerceAtLeast(1)
-        val bitmap = runCatching { view.getBitmap(width, height) }.getOrNull() ?: return
+        val bitmap = runCatching { view.getBitmap(width, height) }.getOrNull()
+        if (bitmap == null) {
+            inFlight = false
+            LocalMediaAnalysisGate.release()
+            return
+        }
         val positionMs = player.currentPosition.coerceAtLeast(0L)
-        inFlight = true
         lastSampleMs = now
-        recognizer.process(InputImage.fromBitmap(bitmap, 0))
-            .addOnSuccessListener { vision ->
+        runCatching { recognizer.process(InputImage.fromBitmap(bitmap, 0)) }
+            .onFailure {
+                android.util.Log.w("YunoVideoAI", "Could not start frame OCR", it)
+                bitmap.recycle()
+                inFlight = false
+                LocalMediaAnalysisGate.release()
+            }.getOrNull()?.addOnSuccessListener { vision ->
                 val recognised = vision.textBlocks
                     .flatMap { block -> block.lines }
                     .joinToString(" ") { it.text }
@@ -518,14 +540,15 @@ object LocalVideoSponsorOcr {
                     SponsorBlock.addLocalSuggestions(videoId, LocalSponsorDetector.detect(listOf(cue)))
                 }
             }
-            .addOnFailureListener { android.util.Log.w("YunoVideoAI", "Frame OCR failed", it) }
-            .addOnCompleteListener {
+            ?.addOnFailureListener { android.util.Log.w("YunoVideoAI", "Frame OCR failed", it) }
+            ?.addOnCompleteListener {
                 bitmap.recycle()
                 inFlight = false
+                LocalMediaAnalysisGate.release()
             }
     }
 
-    private const val MAX_EDGE = 640
-    private const val MIN_SAMPLE_GAP_MS = 7_000L
+    private const val MAX_EDGE = 480
+    private const val MIN_SAMPLE_GAP_MS = 12_000L
     private const val OCR_WINDOW_MS = 8_000L
 }

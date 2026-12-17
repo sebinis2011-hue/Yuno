@@ -185,6 +185,10 @@ class PlayerState(private val scope: CoroutineScope) {
     var accountState by mutableStateOf<VideoAccountState?>(null)
         private set
     private var originalLike = LikeStatus.None
+    private val ratingWriter = RatingWriter()
+    private var originalDetailsItem: VideoItem? = null
+    var communityDislikes by mutableLongStateOf(-1L)
+        private set
     var inWatchLater by mutableStateOf(false)
         private set
     /** A short message after an account action fails (shown briefly over the player). */
@@ -298,6 +302,9 @@ class PlayerState(private val scope: CoroutineScope) {
         Log.i("YunoTime", "open ${item.id}")
         if (startPlayback) Net.prewarmMediaConnection()
         current = item
+        originalDetailsItem = item
+        communityDislikes = -1L
+        loadCommunityVotes(item)
         details = null
         error = null
         botCheck = false
@@ -319,7 +326,7 @@ class PlayerState(private val scope: CoroutineScope) {
         if (Account.signedIn) {
             scope.launch {
                 runCatching { InnerTube.videoState(item.id) }
-                    .onSuccess { if (current?.id == item.id) { accountState = it; originalLike = it.like } }
+                    .onSuccess { if (current?.id == item.id) { accountState = it; originalLike = it.like; ratingWriter.confirm(item.id, it.like) } }
                     .onFailure { Log.w(TAG, "account state for ${item.id}", it) }
             }
         }
@@ -329,6 +336,8 @@ class PlayerState(private val scope: CoroutineScope) {
                 .onSuccess { d ->
                     Log.i("YunoTime", "details +${android.os.SystemClock.elapsedRealtime() - openedAt}ms")
                     details = d
+                    originalDetailsItem = d.item
+                    loadDeArrow(d.item)
                     captions.useTracks(d.captions)
                     // Local, transcript-based sponsor suggestions never call external APIs or auto-skip.
                     if (MediaFeatureSettings.localSponsorDetectionEnabled) {
@@ -529,8 +538,74 @@ class PlayerState(private val scope: CoroutineScope) {
         if (!Account.signedIn) return
         scope.launch {
             runCatching { InnerTube.videoState(item.id) }
-                .onSuccess { if (current?.id == item.id) { accountState = it; originalLike = it.like } }
+                .onSuccess { if (current?.id == item.id) { accountState = it; originalLike = it.like; ratingWriter.confirm(item.id, it.like) } }
                 .onFailure { Log.w(TAG, "account state for ${item.id}", it) }
+        }
+    }
+
+    /** RYD needs only the public video ID, so queue it as visible metadata without blocking playback. */
+    private fun loadCommunityVotes(
+        item: VideoItem,
+        priority: EnhancementPriority = EnhancementPriority.Visible,
+    ) {
+        if (!VideoEnhancements.returnYouTubeDislike) return
+        scope.launch {
+            val votes = runCatching {
+                VideoEnhancementScheduler.votes(item.id, priority)
+            }.onFailure { Log.w(TAG, "Return YouTube Dislike for ${item.id}", it) }.getOrNull()
+            if (current?.id == item.id && VideoEnhancements.returnYouTubeDislike) {
+                communityDislikes = votes?.dislikes ?: -1L
+            }
+        }
+    }
+
+    /** DeArrow waits for the resolved title, thumbnail and duration, but not for playback to finish loading. */
+    private fun loadDeArrow(
+        item: VideoItem,
+        priority: EnhancementPriority = EnhancementPriority.Visible,
+    ) {
+        if (!VideoEnhancements.deArrow) return
+        scope.launch {
+            val branding = runCatching {
+                VideoEnhancementScheduler.branding(
+                    item.id, item.thumbnail, item.durationSec, item.title, priority,
+                )
+            }.onFailure { Log.w(TAG, "DeArrow for ${item.id}", it) }.getOrNull() ?: return@launch
+            if (current?.id != item.id || !VideoEnhancements.deArrow) return@launch
+            val original = originalDetailsItem ?: item
+            val branded = original.copy(
+                title = branding.title ?: original.title,
+                thumbnail = if (branding.useOriginalThumbnail) original.thumbnail
+                    else branding.thumbnailUrl ?: original.thumbnail,
+            )
+            current = branded
+            details = details?.takeIf { it.item.id == item.id }?.copy(item = branded)
+            known[item.id] = branded
+            WatchHistory.record(branded)
+        }
+    }
+
+    fun setReturnYouTubeDislike(on: Boolean) {
+        VideoEnhancements.updateReturnYouTubeDislike(on)
+        communityDislikes = -1L
+        current?.takeIf { on }?.let {
+            loadCommunityVotes(it, if (firstFrameRendered) EnhancementPriority.Playing else EnhancementPriority.Visible)
+        }
+    }
+
+    fun setDeArrow(on: Boolean) {
+        VideoEnhancements.updateDeArrow(on)
+        val item = current ?: return
+        if (on) {
+            details?.takeIf { it.item.id == item.id }?.item?.let {
+                loadDeArrow(it, if (firstFrameRendered) EnhancementPriority.Playing else EnhancementPriority.Visible)
+            }
+        } else {
+            val original = originalDetailsItem ?: return
+            current = original
+            details = details?.takeIf { it.item.id == original.id }?.copy(item = original)
+            known[original.id] = original
+            WatchHistory.record(original)
         }
     }
 
@@ -546,6 +621,9 @@ class PlayerState(private val scope: CoroutineScope) {
             }
         }
 
+    /** Community-sourced dislike estimate; -1 means unavailable. */
+    val displayDislikes: Long get() = communityDislikes
+
     fun setLike(target: LikeStatus) {
         if (!Account.signedIn) { actionMessage = "Sign in to like videos."; return }
         val id = current?.id ?: return
@@ -553,8 +631,13 @@ class PlayerState(private val scope: CoroutineScope) {
         val next = if (before.like == target) LikeStatus.None else target
         accountState = before.copy(like = next)
         scope.launch {
-            runCatching { InnerTube.setLike(id, next) }
-                .onFailure { accountState = before; actionMessage = "Couldn't update your like." }
+            runCatching {
+                ratingWriter.write(id, before.like, next, call = { InnerTube.setLike(id, next) }) { confirmed ->
+                    if (current?.id == id && accountState?.like == next) {
+                        accountState = accountState?.copy(like = confirmed)
+                    }
+                }
+            }.onFailure { actionMessage = "Couldn't update your like." }
         }
     }
 
@@ -736,6 +819,12 @@ class PlayerState(private val scope: CoroutineScope) {
         } catch (_: android.content.ActivityNotFoundException) {
             actionMessage = str(R.string.settings_no_app)
         }
+    }
+
+    /** Enable or disable infinite repetition of the currently playing video. */
+    fun setRepeatOne(on: Boolean) {
+        RepeatPlayback.set(on)
+        controller?.repeatMode = if (on) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
     }
 
     fun togglePlay() {
@@ -1021,6 +1110,10 @@ class PlayerState(private val scope: CoroutineScope) {
             if (controller?.currentMediaItem?.mediaId != current?.id) return
             Log.i("YunoTime", "first frame +${android.os.SystemClock.elapsedRealtime() - openedAt}ms")
             firstFrameRendered = true
+            current?.id?.let { id ->
+                VideoEnhancementScheduler.promoteVotes(id, EnhancementPriority.Playing)
+                VideoEnhancementScheduler.promoteBranding(id, EnhancementPriority.Playing)
+            }
             videoStale = false
             blankUntilFrame = false
             coverWithPoster = false

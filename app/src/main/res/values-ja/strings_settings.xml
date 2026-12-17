@@ -56,4 +56,9 @@
     <string name="settings_chapters_open_line">チャプターを選んでもリストが開いたままなので、次々に移動できます</string>
     <string name="settings_auto_pip_title">アプリを離れたらピクチャー イン ピクチャー</string>
     <string name="settings_auto_pip_line">動画の再生中にホームへ戻ると、小さなウィンドウで再生が続きます</string>
+    <string name="settings_ryd_title">Return YouTube Dislike</string>
+    <string name="settings_ryd_line">低評価ボタンの横にコミュニティ推定の低評価数を表示します</string>
+    <string name="settings_dearrow_title">DeArrow のタイトルとサムネイル</string>
+    <string name="settings_dearrow_line">プレーヤーでコミュニティが投稿した信頼できるタイトルとサムネイルを使用します</string>
+    <string name="settings_community_enhancements_credit">低評価数は Return YouTube Dislike による推定値です。コミュニティのタイトルとサムネイルは DeArrow から提供されます。これらのサービスに送信されるのは公開動画 ID のみで、Yuno はアカウント情報を送信しません。</string>
 </resources>

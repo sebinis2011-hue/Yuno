@@ -258,7 +258,7 @@ private fun PlaybackBody(player: PlayerState, search: SettingsSearch) {
         }
     }
     val pipSupported = LocalPictureInPicture.current?.supported != false
-    SearchableSettingsGroup(search, header = stringResource(R.string.settings_playback)) {
+    SearchableSettingsGroup(search, header = stringResource(R.string.settings_playback), footer = stringResource(R.string.settings_community_enhancements_credit)) {
         val historySyncTitle = stringResource(R.string.settings_youtube_history_sync)
         val historySyncLine = stringResource(R.string.settings_youtube_history_sync_line)
         row(historySyncTitle, historySyncLine, "youtube", "watch history", "privacy") {
@@ -286,6 +286,27 @@ private fun PlaybackBody(player: PlayerState, search: SettingsSearch) {
                 SeekStep.choices.map { stringResource(R.string.settings_seconds_short, it.toString()) },
                 SeekStep.choices.indexOf(SeekStep.seconds).coerceAtLeast(0),
             ) { SeekStep.set(SeekStep.choices[it]) }
+        }
+        val repeatTitle = stringResource(R.string.settings_repeat_one_title)
+        val repeatLine = stringResource(R.string.settings_repeat_one_line)
+        row(repeatTitle, repeatLine, "repeat", "loop") {
+            ToggleRow(SfIcons.Replay10, repeatTitle, repeatLine, RepeatPlayback.enabled) {
+                player.setRepeatOne(it)
+            }
+        }
+        val rydTitle = stringResource(R.string.settings_ryd_title)
+        val rydLine = stringResource(R.string.settings_ryd_line)
+        row(rydTitle, rydLine, "return youtube dislike", "community votes") {
+            ToggleRow(SfIcons.ThumbDown, rydTitle, rydLine, VideoEnhancements.returnYouTubeDislike) {
+                player.setReturnYouTubeDislike(it)
+            }
+        }
+        val deArrowTitle = stringResource(R.string.settings_dearrow_title)
+        val deArrowLine = stringResource(R.string.settings_dearrow_line)
+        row(deArrowTitle, deArrowLine, "community title", "thumbnail") {
+            ToggleRow(SfIcons.Pencil, deArrowTitle, deArrowLine, VideoEnhancements.deArrow) {
+                player.setDeArrow(it)
+            }
         }
         val chaptersTitle = stringResource(R.string.settings_chapters_open_title)
         val chaptersLine = stringResource(R.string.settings_chapters_open_line)

@@ -113,6 +113,8 @@ class PlaybackService : MediaSessionService() {
             .setSeekBackIncrementMs(SeekStep.ms)
             .setSeekForwardIncrementMs(SeekStep.ms)
             .build()
+        // Repeat-one lives in the playback service, so it also applies to background playback.
+        player.repeatMode = if (RepeatPlayback.enabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         audioAnalysisClockUpdater = AudioAnalysisClockUpdater(player).also(player::addListener)
         val openApp = PendingIntent.getActivity(
             this, 0,
