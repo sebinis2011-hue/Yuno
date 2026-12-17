@@ -36,7 +36,7 @@
     <string name="settings_shield_enable">Activar protección local</string>
     <string name="settings_shield_enable_line">Analiza los comentarios visibles de YouTube únicamente en este dispositivo.</string>
     <string name="settings_shield_mode">Modo de protección</string>
-    <string name="settings_shield_mode_line">Elige el filtrado personal o una cola de revisión para tu propio canal.</string>
+    <string name="settings_shield_mode_line">El modo espectador filtra localmente. El modo propietario solo crea sugerencias locales de revisión; no verifica la propiedad del canal ni está conectado a la moderación de YouTube.</string>
     <string name="settings_shield_viewer">Espectador</string>
     <string name="settings_shield_owner">Propietario del canal</string>
     <string name="settings_shield_harassment">Ocultar amenazas y acoso explícitos</string>
