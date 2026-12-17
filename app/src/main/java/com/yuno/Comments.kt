@@ -611,7 +611,49 @@ private fun CommentRow(comment: Comment, state: CommentsState, isReply: Boolean 
                 displayAge(comment.ago)?.let { Text(it, color = c.onSurfaceVariant, fontSize = 12.sp, maxLines = 1) }
             }
             Spacer(Modifier.height(3.dp))
-            Text(comment.text, fontSize = 14.sp, lineHeight = 20.sp)
+            val shieldSettings = YunoShieldPreferences.settings
+            val shieldAssessment = remember(comment.id, comment.text, shieldSettings) {
+                YunoShield.assess(comment.text, shieldSettings)
+            }
+            var revealShielded by remember(comment.id) { mutableStateOf(false) }
+            LaunchedEffect(comment.id, shieldSettings, shieldAssessment) {
+                if (shieldSettings.enabled && shieldSettings.mode == YunoShield.Mode.CHANNEL_OWNER &&
+                    shieldAssessment.action == YunoShield.Action.HOLD_FOR_HUMAN_REVIEW
+                ) {
+                    YunoShieldReviewQueue.upsert(
+                        YunoShieldReviewQueue.Item(comment.id, comment.displayName(), comment.text, shieldAssessment.reasons.joinToString(" ")),
+                    )
+                }
+            }
+            val locallyHidden = shieldSettings.enabled && shieldSettings.mode == YunoShield.Mode.VIEWER &&
+                shieldAssessment.action == YunoShield.Action.HIDE_LOCALLY
+            val softened = shieldSettings.enabled && shieldSettings.mode == YunoShield.Mode.VIEWER &&
+                shieldAssessment.action == YunoShield.Action.SOFTEN
+            if (locallyHidden && !revealShielded) {
+                Text(
+                    stringResource(R.string.settings_shield_hidden_comment),
+                    color = c.onSurfaceVariant, fontSize = 13.sp,
+                    modifier = Modifier.pressable { revealShielded = true }.padding(vertical = 6.dp),
+                )
+                return@Column
+            }
+            if (softened && !revealShielded) {
+                Text(
+                    stringResource(R.string.settings_shield_softened_comment),
+                    color = c.onSurfaceVariant, fontSize = 13.sp,
+                    modifier = Modifier.pressable { revealShielded = true }.padding(vertical = 6.dp),
+                )
+            } else {
+                if (shieldSettings.enabled && shieldSettings.mode == YunoShield.Mode.CHANNEL_OWNER &&
+                    shieldAssessment.action == YunoShield.Action.HOLD_FOR_HUMAN_REVIEW
+                ) {
+                    Text(
+                        stringResource(R.string.settings_shield_review_badge) + ": " + shieldAssessment.reasons.joinToString(" "),
+                        color = MaterialTheme.colorScheme.tertiary, fontSize = 11.sp, lineHeight = 15.sp,
+                    )
+                }
+                Text(comment.text, fontSize = 14.sp, lineHeight = 20.sp)
+            }
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // Like (signed in): pops like the video's like, and the count follows.

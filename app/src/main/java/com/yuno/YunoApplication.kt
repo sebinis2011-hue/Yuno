@@ -20,6 +20,7 @@ class YunoApplication : Application(), ImageLoaderFactory {
         NewPipe.init(NewPipeDownloader.instance)
         // NewPipeExtractor 0.27.x no longer exposes the legacy iOS-client toggle.
         ThemeSettings.init(this)
+        YunoShieldPreferences.init(this)
         ChannelColorSetting.init(this)
         LiquidGlassSetting.init(this)
         Onboarding.init(this)
