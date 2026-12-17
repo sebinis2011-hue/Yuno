@@ -1,8 +1,10 @@
 package com.yuno
 
 import android.content.Context
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 
 /** Local-only preferences and temporary human-review queue for Yuno Shield. */
 object YunoShieldPreferences {
