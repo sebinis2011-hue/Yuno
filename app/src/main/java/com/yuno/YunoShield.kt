@@ -15,7 +15,8 @@ object YunoShield {
         HARASSMENT,
         HATE_OR_DEHUMANIZATION,
         POSSIBLE_GROOMING_PATTERN,
-        SEXUAL_CONTENT_INVOLVING_A_MINOR,
+        EXPLICIT_SEXUAL_REQUEST,
+        POSSIBLE_MINOR_CONTEXT,
         FICTIONAL_CONTEXT,
         CRITICISM_OR_ANALYSIS
     }
@@ -75,6 +76,11 @@ object YunoShield {
         "manda fotos intimas", "envia una foto desnuda", "send nudes",
         "send me a nude", "show me your body"
     )
+    private val minorContextMarkers = listOf(
+        "tengo 13 anos", "tengo 14 anos", "tengo 15 anos", "tengo 16 anos", "tengo 17 anos",
+        "soy menor", "soy menor de edad", "im 13", "im 14", "im 15", "im 16", "im 17",
+        "i am a minor", "underage", "im under 18", "i am under 18"
+    )
 
     fun assess(text: String, settings: Settings): Assessment {
         if (!settings.enabled || text.isBlank()) {
@@ -92,7 +98,8 @@ object YunoShield {
         val secrecy = secrecyMarkers.any { normalize(it) in normalized }
         val isolation = isolationMarkers.any { normalize(it) in normalized }
         val offPlatform = offPlatformMarkers.any { normalize(it) in normalized }
-        val sexualMinor = sexualMinorMarkers.any { normalize(it) in normalized }
+        val sexualRequest = sexualMinorMarkers.any { normalize(it) in normalized }
+        val minorContext = minorContextMarkers.any { normalize(it) in normalized }
 
         if (harassment) {
             labels += Label.HARASSMENT
@@ -118,13 +125,17 @@ object YunoShield {
             labels += Label.POSSIBLE_GROOMING_PATTERN
             reasons += "Combinación de señales de secreto, aislamiento o traslado a un canal privado. Requiere contexto y revisión humana."
         }
-        if (settings.flagSexualMinorReferences && sexualMinor && !fictional) {
-            labels += Label.SEXUAL_CONTENT_INVOLVING_A_MINOR
-            reasons += "Petición sexual explícita; el texto no permite confirmar la edad ni la identidad de nadie."
+        if (sexualRequest && !fictional) {
+            labels += Label.EXPLICIT_SEXUAL_REQUEST
+            reasons += "Petición sexual explícita; por sí sola no demuestra que haya un menor involucrado."
+            if (settings.flagSexualMinorReferences && minorContext) {
+                labels += Label.POSSIBLE_MINOR_CONTEXT
+                reasons += "El mismo texto menciona una posible edad menor de 18 años. Requiere revisión humana."
+            }
         }
 
         val risk = when {
-            Label.SEXUAL_CONTENT_INVOLVING_A_MINOR in labels -> Risk.HIGH
+            Label.EXPLICIT_SEXUAL_REQUEST in labels && Label.POSSIBLE_MINOR_CONTEXT in labels -> Risk.HIGH
             Label.POSSIBLE_GROOMING_PATTERN in labels -> Risk.REVIEW
             harassment || hate -> Risk.REVIEW
             else -> Risk.NONE
