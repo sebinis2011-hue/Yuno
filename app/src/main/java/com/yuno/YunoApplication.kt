@@ -15,6 +15,7 @@ class YunoApplication : Application(), ImageLoaderFactory {
         super.onCreate()
         // Before anything that could crash, so its stack trace is kept (Settings › About › Crash report).
         CrashLog.install(this)
+        YunoShield.install(this)
         // First: everything below may already word something (str()).
         AppLanguage.init(this)
         NewPipe.init(NewPipeDownloader.instance)
