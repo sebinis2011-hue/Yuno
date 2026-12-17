@@ -739,6 +739,21 @@ fun LyricsPanel(state: PlayerState, partialTop: Dp, onClose: () -> Unit) {
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        onClick = {
+                            val text = lyrics.displayCues.orEmpty()
+                                .filter { it.text.isNotBlank() }
+                                .joinToString("\n") { it.text.trim() }
+                            if (text.isNotBlank()) {
+                                val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText(context.getString(R.string.lyrics_title), text))
+                                Toast.makeText(context, R.string.lyrics_copied, Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        enabled = !lyrics.displayCues.isNullOrEmpty(),
+                    ) {
+                        Text(stringResource(R.string.lyrics_copy))
+                    }
                     TextButton(onClick = { lyrics.translateTo(targetLanguage) }, enabled = !lyrics.translating) {
                         Text(stringResource(R.string.lyrics_translate))
                     }
