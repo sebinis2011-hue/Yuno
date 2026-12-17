@@ -45,7 +45,7 @@ object VideoEnhancementApi {
         val url = "$DEARROW_BASE/api/branding".toHttpUrl().newBuilder()
             .addQueryParameter("videoID", videoId)
             .addQueryParameter("service", "YouTube")
-            .addQueryParameter("fetchAll", "false")
+            .addQueryParameter("fetchAll", "true")
             .build()
         // A 404 means this video has no branding record. That is not a fatal error:
         // DeArrow still applies its random-thumbnail and title-formatting fallbacks.
