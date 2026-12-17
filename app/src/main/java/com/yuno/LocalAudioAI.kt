@@ -403,7 +403,9 @@ object LocalAudioAi {
                 whisper = OfflineWhisperModelConfig(
                     encoder = File(dir, "tiny-encoder.int8.onnx").absolutePath,
                     decoder = File(dir, "tiny-decoder.int8.onnx").absolutePath,
-                    language = "auto",
+                    // sherpa-onnx expects an empty string for automatic language detection.
+                    // The literal "auto" is not a valid language tag for this Whisper config.
+                    language = "",
                     task = "transcribe",
                     enableTokenTimestamps = true,
                     enableSegmentTimestamps = true,
