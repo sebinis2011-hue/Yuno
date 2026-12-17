@@ -108,4 +108,7 @@
     <string name="lyrics_delete">Delete</string>
     <string name="lyrics_from_captions">Create draft from current subtitles</string>
 
+    <string name="lyrics_copy">Copy lyrics</string>
+    <string name="lyrics_copied">Lyrics copied to clipboard</string>
+
 </resources>
