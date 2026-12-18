@@ -357,6 +357,7 @@ object LocalAudioAi {
                     runCatching { recognizer?.release() }
                         .onFailure { android.util.Log.w("YunoAudioAI", "Could not release idle Whisper recognizer", it) }
                     recognizer = null
+                    recognizerLastUsedAtMs = 0L
                     android.util.Log.d("YunoAudioAI", "Released idle Whisper native recognizer")
                 }
             }
@@ -420,10 +421,6 @@ object LocalAudioAi {
     }
 
     private suspend fun getRecognizer(): OfflineRecognizer = withContext(Dispatchers.IO) {
-        recognizer?.let {
-            synchronized(this@LocalAudioAi) { recognizerLastUsedAtMs = SystemClock.elapsedRealtime() }
-            return@withContext it
-        }
         synchronized(this@LocalAudioAi) {
             recognizer?.let {
                 recognizerLastUsedAtMs = SystemClock.elapsedRealtime()
