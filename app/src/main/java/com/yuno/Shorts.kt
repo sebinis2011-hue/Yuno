@@ -888,6 +888,7 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
                 .onFailure {
                     if (it is CancellationException) throw it
                     Log.w(TAG, "shorts: details for $id", it)
+                    YunoExtractorDiagnostics.extractionFailed(id, "shorts-details", it)
                     failed[id] = YouTube.friendlyError(it)
                 }
         }
@@ -900,6 +901,7 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
 
     internal fun onPlayerError(player: ShortPlayer, error: PlaybackException) {
         val id = player.id ?: return
+        YunoExtractorDiagnostics.playbackFailed(id, "short", error.errorCodeName, error)
         // A banked short missing some bytes asked YouTube with its old link: play it live instead.
         if (player.banked) {
             Log.w(TAG, "shorts bank: $id didn't play from the bank (${error.errorCodeName}); playing it live")

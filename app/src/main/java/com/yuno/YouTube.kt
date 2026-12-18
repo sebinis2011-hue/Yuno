@@ -373,15 +373,21 @@ object StreamCache {
         entries[id]?.takeIf { it.fresh && !it.refused }?.let { return it.info }
         val mine = FutureTask {
             val startedAt = SystemClock.elapsedRealtime()
-            StreamInfo.getInfo(ServiceList.YouTube, YouTube.watchUrl(id)).also {
-                val picked = StreamSelection.pick(it)
-                // Details came, but the stream request was refused: a bot check, not a dead
-                // video (or one with only ANDROID's 360p combined stream), so nothing is
-                // cached and the load can be retried. A live manifest is a real stream.
-                if (!picked.usesSeparate && it.liveSource() == null && BotCheck.refusedSince(id, startedAt)) throw StreamsRefused(id, it)
-                entries[id] = Entry(it, System.currentTimeMillis())
-                Net.noteMediaHost((picked.video ?: picked.muxed)?.content)
+            val info = try {
+                YunoStreamProviderRegistry.default.extract(id)
+            } catch (error: Exception) {
+                YunoExtractorDiagnostics.extractionFailed(id, "stream-cache", error)
+                throw error
             }
+            YunoExtractorDiagnostics.extractionSucceeded(id, info, SystemClock.elapsedRealtime() - startedAt)
+            val picked = StreamSelection.pick(info)
+            // Details came, but the stream request was refused: a bot check, not a dead
+            // video (or one with only ANDROID's 360p combined stream), so nothing is
+            // cached and the load can be retried. A live manifest is a real stream.
+            if (!picked.usesSeparate && info.liveSource() == null && BotCheck.refusedSince(id, startedAt)) throw StreamsRefused(id, info)
+            entries[id] = Entry(info, System.currentTimeMillis())
+            Net.noteMediaHost((picked.video ?: picked.muxed)?.content)
+            info
         }
         val running = inflight.putIfAbsent(id, mine)
         val task = running ?: mine.also { it.run() }
@@ -529,14 +535,18 @@ object StreamSelection {
     }
 
     fun pick(info: StreamInfo): Picked {
+        // Provider-specific NewPipe objects are normalized once at the engine boundary.
+        // Keep the existing ranking policy and return the original streams to Media3.
+        val catalog = YunoStreamCatalog.from(info)
         // Prefer broadly supported MPEG-4/H.264 streams, then WebM/VP9, then other formats.
         fun formatRank(format: MediaFormat?) = when (format) {
             MediaFormat.MPEG_4 -> 0
             MediaFormat.WEBM -> 1
             else -> 2
         }
-        val candidates = info.videoOnlyStreams
-            .filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.height > 0 }
+        val candidates = catalog.videoOnlyStreams
+            .filter { it.isDirectProgressive && it.height > 0 }
+            .map { it.stream }
         val chosen = QualityPreference.height
         // A chosen height plays exactly if offered, else the nearest below it. Auto uses MAX_HEIGHT.
         val ceiling = chosen ?: MAX_HEIGHT
@@ -549,16 +559,18 @@ object StreamSelection {
         // The original language is preferred, but ANY audio track beats none: with no
         // accepted audio the player fell back to the 360p combined stream while the label
         // still said 1080p (the blurry-video bug, 2026-10-04).
-        val audio = info.audioStreams
-            .filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
+        val audio = catalog.audioStreams
+            .filter { it.isDirectProgressive }
+            .map { it.stream }
             .sortedWith(
                 compareBy<AudioStream> { if (it.audioTrackType == null || it.audioTrackType == AudioTrackType.ORIGINAL) 0 else 1 }
                     .thenBy { if (it.format == MediaFormat.M4A) 0 else 1 }
                     .thenByDescending { it.averageBitrate },
             )
             .firstOrNull()
-        val muxed = info.videoStreams
-            .filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
+        val muxed = catalog.videoStreams
+            .filter { it.isDirectProgressive }
+            .map { it.stream }
             .maxByOrNull { it.height }
         return Picked(video, audio, muxed)
     }
@@ -569,10 +581,9 @@ object StreamSelection {
      * by this device's decoders and adapt between supported rungs as bandwidth changes.
      */
     fun autoLadder(info: StreamInfo): List<VideoStream> {
-        val usable = info.videoOnlyStreams.filter {
-            it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP &&
-                it.height in 1..MAX_HEIGHT && it.itagItem != null
-        }
+        val usable = YunoStreamCatalog.from(info).videoOnlyStreams
+            .filter { it.isDirectProgressive && it.height in 1..MAX_HEIGHT && it.stream.itagItem != null }
+            .map { it.stream }
         return usable
             .groupBy { stream -> stream.height to (stream.codec?.substringBefore('.') ?: stream.format?.name.orEmpty()) }
             .map { (_, sameCodecAndHeight) ->
@@ -581,8 +592,8 @@ object StreamSelection {
             .sortedWith(compareBy<VideoStream> { it.height }.thenBy { it.codec.orEmpty() })
     }
 
-    fun heights(info: StreamInfo): List<Int> = info.videoOnlyStreams
-        .filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.height > 0 }
+    fun heights(info: StreamInfo): List<Int> = YunoStreamCatalog.from(info).videoOnlyStreams
+        .filter { it.isDirectProgressive && it.height > 0 }
         .map { it.height }
         .distinct()
         .sortedDescending()
