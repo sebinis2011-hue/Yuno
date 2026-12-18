@@ -91,7 +91,7 @@ internal data class YunoStreamCatalog(
             videoStreams = info.videoStreams.map { it.toYunoVideoStream() },
             videoOnlyStreams = info.videoOnlyStreams.map { it.toYunoVideoStream() },
             audioStreams = info.audioStreams.map { it.toYunoAudioStream() },
-            subtitleStreams = info.subtitles.map { it.toYunoSubtitleStream() },
+            subtitleStreams = info.subtitles.orEmpty().map { it.toYunoSubtitleStream() },
             dashManifestUrl = info.dashMpdUrl,
             hlsManifestUrl = info.hlsUrl,
             durationSeconds = info.duration,
