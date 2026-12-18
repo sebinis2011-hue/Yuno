@@ -373,15 +373,21 @@ object StreamCache {
         entries[id]?.takeIf { it.fresh && !it.refused }?.let { return it.info }
         val mine = FutureTask {
             val startedAt = SystemClock.elapsedRealtime()
-            YunoStreamProviderRegistry.default.extract(id).also {
-                val picked = StreamSelection.pick(it)
-                // Details came, but the stream request was refused: a bot check, not a dead
-                // video (or one with only ANDROID's 360p combined stream), so nothing is
-                // cached and the load can be retried. A live manifest is a real stream.
-                if (!picked.usesSeparate && it.liveSource() == null && BotCheck.refusedSince(id, startedAt)) throw StreamsRefused(id, it)
-                entries[id] = Entry(it, System.currentTimeMillis())
-                Net.noteMediaHost((picked.video ?: picked.muxed)?.content)
+            val info = try {
+                YunoStreamProviderRegistry.default.extract(id)
+            } catch (error: Exception) {
+                YunoExtractorDiagnostics.extractionFailed(id, "stream-cache", error)
+                throw error
             }
+            YunoExtractorDiagnostics.extractionSucceeded(id, info, SystemClock.elapsedRealtime() - startedAt)
+            val picked = StreamSelection.pick(info)
+            // Details came, but the stream request was refused: a bot check, not a dead
+            // video (or one with only ANDROID's 360p combined stream), so nothing is
+            // cached and the load can be retried. A live manifest is a real stream.
+            if (!picked.usesSeparate && info.liveSource() == null && BotCheck.refusedSince(id, startedAt)) throw StreamsRefused(id, info)
+            entries[id] = Entry(info, System.currentTimeMillis())
+            Net.noteMediaHost((picked.video ?: picked.muxed)?.content)
+            info
         }
         val running = inflight.putIfAbsent(id, mine)
         val task = running ?: mine.also { it.run() }
