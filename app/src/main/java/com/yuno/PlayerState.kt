@@ -138,6 +138,10 @@ class PlayerState(private val scope: CoroutineScope) {
     var videoStale by mutableStateOf(false)
         private set
     val hidesStaleVideo: Boolean get() = videoStale
+    /** Audio tracks exposed by Media3 for the current video. */
+    var audioTracks by mutableStateOf<List<AudioTrackOption>>(emptyList())
+        private set
+
     /** What the decoder is really producing, e.g. "1920×1080 · H.264 · itag 299". */
     var playingFormat by mutableStateOf<String?>(null)
         private set
@@ -1085,6 +1089,32 @@ class PlayerState(private val scope: CoroutineScope) {
         applyVideoTrack()
     }
 
+    private fun refreshAudioTracks(tracks: androidx.media3.common.Tracks) {
+        val options = buildList {
+            tracks.groups.forEachIndexed { groupIndex, group ->
+                if (group.type != androidx.media3.common.C.TRACK_TYPE_AUDIO || !group.isSupported) return@forEachIndexed
+                for (trackIndex in 0 until group.length) {
+                    val format = group.getTrackFormat(trackIndex)
+                    val language = format.language?.takeIf { it.isNotBlank() && it != "und" }
+                    val localized = language?.let { java.util.Locale.forLanguageTag(it).getDisplayName(java.util.Locale.getDefault()) }
+                    val label = format.label?.takeIf { it.isNotBlank() } ?: localized?.takeIf { it.isNotBlank() } ?: "Audio " + (size + 1)
+                    add(AudioTrackOption(groupIndex, trackIndex, label, group.isTrackSelected(trackIndex)))
+                }
+            }
+        }
+        audioTracks = options
+    }
+
+    fun selectAudioTrack(option: AudioTrackOption) {
+        val player = controller ?: return
+        val group = player.currentTracks.groups.getOrNull(option.groupIndex) ?: return
+        if (group.type != androidx.media3.common.C.TRACK_TYPE_AUDIO || option.trackIndex !in 0 until group.length) return
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_AUDIO)
+            .addOverride(androidx.media3.common.TrackSelectionOverride(group.mediaTrackGroup, listOf(option.trackIndex)))
+            .build()
+    }
+
     internal val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             syncFromPlayer()
@@ -1098,6 +1128,7 @@ class PlayerState(private val scope: CoroutineScope) {
         override fun onVideoSizeChanged(videoSize: VideoSize) = takeVideoSize(videoSize)
 
         override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+            refreshAudioTracks(tracks)
             val vs = controller?.videoSize ?: return
             if (vs.width <= 0 || vs.height <= 0) return
             val w = (vs.width * vs.pixelWidthHeightRatio).roundToInt()
@@ -1226,6 +1257,8 @@ fun rememberPlayerState(): PlayerState {
     }
     return state
 }
+
+data class AudioTrackOption(val groupIndex: Int, val trackIndex: Int, val title: String, val selected: Boolean)
 
 enum class PlayerSheet { Quality, Speed, Chapters, Comments, LiveChat, Queue, Captions, Transcript, Lyrics }
 
