@@ -1,6 +1,8 @@
 package com.yuno
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.os.SystemClock
@@ -300,6 +302,8 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
 
     val details = mutableStateMapOf<String, VideoDetails>()
     val failed = mutableStateMapOf<String, String>()
+    /** True only when NewPipe reports YouTube's explicit not-a-bot verification challenge. */
+    val botCheck = mutableStateMapOf<String, Boolean>()
     private val detailJobs = HashMap<String, Job>()
     /** Width / height of the frames actually decoded (better than the stream's numbers). */
     val aspects = mutableStateMapOf<String, Float>()
@@ -877,6 +881,7 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
             runCatching { YouTube.details(id, wait = false) }
                 .onSuccess {
                     Log.i(TAG, "shorts: links for $id in ${SystemClock.elapsedRealtime() - startedAt} ms")
+                    botCheck.remove(id)
                     details[id] = it
                     // Replace the lightweight feed row with full metadata if this Short
                     // has already entered the local watch history.
@@ -888,9 +893,22 @@ class ShortsState(context: Context, private val scope: CoroutineScope) {
                 .onFailure {
                     if (it is CancellationException) throw it
                     Log.w(TAG, "shorts: details for $id", it)
-                    failed[id] = YouTube.friendlyError(it)
+                    val requiresVerification = it is org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
+                    botCheck[id] = requiresVerification
+                    failed[id] = if (requiresVerification) "YouTube requiere que confirmes que no eres un bot. Abre este Short en YouTube, completa la verificación y vuelve aquí para reintentar." else YouTube.friendlyError(it)
                 }
         }
+    }
+
+    /** Retry after a user completed YouTube's own verification flow outside Yuno. */
+    fun retryAfterVerification(id: String) {
+        failed.remove(id)
+        botCheck.remove(id)
+        details.remove(id)
+        StreamCache.invalidate(id)
+        ShortsBank.forget(id)
+        want(id)
+        poke()
     }
 
     /** Something changed (links in, a player loaded more): act on it now, not at the next tick. */
@@ -1499,6 +1517,7 @@ private fun ShortsRail(shorts: ShortsState, page: Int, enabled: Boolean, accent:
     val context = LocalContext.current
     val countLocale = context.resources.configuration.locales[0]
     val item = shorts.items.getOrNull(page) ?: return
+    val context = LocalContext.current
     val details = shorts.details[item.id]
     val branding = shorts.communityBranding[item.id].takeIf { VideoEnhancements.deArrow }
     val displayTitle = branding?.title ?: details?.item?.title.orEmpty()
@@ -1802,10 +1821,29 @@ private fun ShortPage(shorts: ShortsState, page: Int, overlayBottom: Dp, barProg
                 },
         )
         when {
-            failure != null -> Column(Modifier.align(Alignment.Center).padding(horizontal = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            failure != null -> Column(Modifier.align(Alignment.Center).padding(horizontal = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(stringResource(R.string.shorts_cant_play_title), color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 Spacer(Modifier.height(6.dp))
-                Text(failure, color = Ink.copy(alpha = 0.8f), fontSize = 13.5.sp, textAlign = TextAlign.Center)
+                Text(
+                    if (shorts.botCheck[item.id] == true) stringResource(R.string.shorts_bot_check_message) else failure,
+                    color = Ink.copy(alpha = 0.85f), fontSize = 13.5.sp, textAlign = TextAlign.Center,
+                )
+                if (shorts.botCheck[item.id] == true) {
+                    Spacer(Modifier.height(14.dp))
+                    Box(
+                        Modifier.pressable {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/shorts/" + item.id)))
+                            }
+                        }.background(Color.White, CircleShape).padding(horizontal = 18.dp, vertical = 10.dp),
+                    ) { Text(stringResource(R.string.shorts_open_youtube_verify), color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+                    Spacer(Modifier.height(8.dp))
+                }
+                Box(
+                    Modifier.pressable { shorts.retryAfterVerification(item.id) }
+                        .background(Color.White.copy(alpha = 0.18f), CircleShape)
+                        .padding(horizontal = 18.dp, vertical = 9.dp),
+                ) { Text(stringResource(R.string.shorts_try_again), color = Ink, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
             }
             onScreen && shorts.buffering -> CircularProgressIndicator(color = Ink, strokeWidth = 3.dp, modifier = Modifier.align(Alignment.Center).size(36.dp))
         }
