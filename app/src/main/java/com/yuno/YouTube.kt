@@ -373,7 +373,7 @@ object StreamCache {
         entries[id]?.takeIf { it.fresh && !it.refused }?.let { return it.info }
         val mine = FutureTask {
             val startedAt = SystemClock.elapsedRealtime()
-            StreamInfo.getInfo(ServiceList.YouTube, YouTube.watchUrl(id)).also {
+            YunoStreamProviderRegistry.default.extract(id).also {
                 val picked = StreamSelection.pick(it)
                 // Details came, but the stream request was refused: a bot check, not a dead
                 // video (or one with only ANDROID's 360p combined stream), so nothing is
