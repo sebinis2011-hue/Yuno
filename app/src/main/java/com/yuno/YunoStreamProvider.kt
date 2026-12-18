@@ -18,3 +18,8 @@ internal object NewPipeYouTubeStreamProvider : YunoStreamProvider {
     override fun extract(videoId: String): StreamInfo =
         StreamInfo.getInfo(ServiceList.YouTube, YouTube.watchUrl(videoId))
 }
+
+/** Single default provider; kept behind the interface for future provider replacement. */
+internal object YunoStreamProviderRegistry {
+    val default: YunoStreamProvider = NewPipeYouTubeStreamProvider
+}
