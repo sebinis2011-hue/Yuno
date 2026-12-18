@@ -35,6 +35,7 @@ import kotlin.math.min
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -345,6 +346,22 @@ private object LocalMediaAnalysisGate {
 object LocalAudioAi {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var recognizer: OfflineRecognizer? = null
+    private var recognizerLastUsedAtMs = 0L
+
+    private fun scheduleRecognizerIdleRelease() {
+        scope.launch {
+            delay(RECOGNIZER_IDLE_RELEASE_MS)
+            synchronized(this@LocalAudioAi) {
+                val idleForMs = SystemClock.elapsedRealtime() - recognizerLastUsedAtMs
+                if (recognizer != null && idleForMs >= RECOGNIZER_IDLE_RELEASE_MS) {
+                    runCatching { recognizer?.release() }
+                        .onFailure { android.util.Log.w("YunoAudioAI", "Could not release idle Whisper recognizer", it) }
+                    recognizer = null
+                    android.util.Log.d("YunoAudioAI", "Released idle Whisper native recognizer")
+                }
+            }
+        }
+    }
 
     fun submit(
         videoId: String,
@@ -380,6 +397,7 @@ object LocalAudioAi {
                 }
             } finally {
                 LocalMediaAnalysisGate.release()
+                scheduleRecognizerIdleRelease()
             }
         }
     }
@@ -402,9 +420,15 @@ object LocalAudioAi {
     }
 
     private suspend fun getRecognizer(): OfflineRecognizer = withContext(Dispatchers.IO) {
-        recognizer?.let { return@withContext it }
+        recognizer?.let {
+            synchronized(this@LocalAudioAi) { recognizerLastUsedAtMs = SystemClock.elapsedRealtime() }
+            return@withContext it
+        }
         synchronized(this@LocalAudioAi) {
-            recognizer?.let { return@synchronized it }
+            recognizer?.let {
+                recognizerLastUsedAtMs = SystemClock.elapsedRealtime()
+                return@synchronized it
+            }
             val dir = WhisperTinyModelManager.modelFile("tiny-encoder.int8.onnx")?.parentFile
                 ?: error("Whisper model directory is missing")
             require(WhisperTinyModelManager.installed) { "Download the Whisper model first" }
@@ -412,7 +436,9 @@ object LocalAudioAi {
                 whisper = OfflineWhisperModelConfig(
                     encoder = File(dir, "tiny-encoder.int8.onnx").absolutePath,
                     decoder = File(dir, "tiny-decoder.int8.onnx").absolutePath,
-                    // Empty language lets sherpa-onnx detect the language from audio.\n                    // The literal "auto" has caused native recognizer exits on some builds.\n                    language = "",
+                    // Experimental compatibility fix: sherpa-onnx v2.0.2 accepts an empty
+                    // language value for automatic detection; do not pass the literal "auto".
+                    language = "",
                     task = "transcribe",
                     enableTokenTimestamps = true,
                     enableSegmentTimestamps = true,
@@ -424,9 +450,14 @@ object LocalAudioAi {
                 provider = "cpu",
                 modelType = "whisper",
             )
-            OfflineRecognizer(config = OfflineRecognizerConfig(modelConfig = modelConfig)).also { recognizer = it }
+            OfflineRecognizer(config = OfflineRecognizerConfig(modelConfig = modelConfig)).also {
+                recognizer = it
+                recognizerLastUsedAtMs = SystemClock.elapsedRealtime()
+            }
         }
     }
+
+    private const val RECOGNIZER_IDLE_RELEASE_MS = 60_000L
 
     private fun cuesFromResult(
         result: com.k2fsa.sherpa.onnx.OfflineRecognizerResult,
