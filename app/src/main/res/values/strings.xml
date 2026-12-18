@@ -31,6 +31,19 @@
     <string name="language_phone_named">Phone\'s language (%1$s)</string>
     <string name="language_line">The app\'s own words. Videos, titles and comments stay as their creators wrote them.</string>
 
+    <string name="settings_diagnostics_title">Diagnostics</string>
+    <string name="settings_diagnostics_footer">Local-only playback and extraction report. Nothing is uploaded automatically. The report is kept in memory and resets when Yuno restarts.</string>
+    <string name="settings_diagnostics_refresh">Refresh report</string>
+    <string name="settings_diagnostics_refresh_line">Load the latest extraction and playback events.</string>
+    <string name="settings_diagnostics_summary">Recent events: %1$d failures, %2$d successful extractions.</string>
+    <string name="settings_diagnostics_copy">Copy report</string>
+    <string name="settings_diagnostics_copy_line">Copy the sanitized report to the clipboard.</string>
+    <string name="settings_diagnostics_share">Share report</string>
+    <string name="settings_diagnostics_share_line">Choose an app to send the report yourself.</string>
+    <string name="settings_diagnostics_copied">Diagnostics copied</string>
+    <string name="settings_diagnostics_empty">No diagnostic events yet. Play a video or Short, then refresh.</string>
+    <string name="settings_diagnostics_recent">Recent events</string>
+    <string name="settings_diagnostics_no_events">No events recorded in this session yet.</string>
     <string name="settings_shield_title">Yuno Shield</string>
     <string name="settings_shield_footer">Local comment filtering. It is a signal assistant, not a grooming detector or a verdict. Review flagged comments yourself. Nothing is sent to Yuno servers.</string>
     <string name="settings_shield_enable">Enable local protection</string>
