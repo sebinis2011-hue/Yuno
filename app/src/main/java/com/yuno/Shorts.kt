@@ -1517,7 +1517,6 @@ private fun ShortsRail(shorts: ShortsState, page: Int, enabled: Boolean, accent:
     val context = LocalContext.current
     val countLocale = context.resources.configuration.locales[0]
     val item = shorts.items.getOrNull(page) ?: return
-    val context = LocalContext.current
     val details = shorts.details[item.id]
     val branding = shorts.communityBranding[item.id].takeIf { VideoEnhancements.deArrow }
     val displayTitle = branding?.title ?: details?.item?.title.orEmpty()
@@ -1660,6 +1659,7 @@ private fun ShortsPager(shorts: ShortsState, overlayBottom: Dp, barProgress: () 
 
 @Composable
 private fun ShortPage(shorts: ShortsState, page: Int, overlayBottom: Dp, barProgress: () -> Float) {
+    val context = LocalContext.current
     val item = shorts.items.getOrNull(page) ?: return
     val details = shorts.details[item.id]
     val branding = shorts.communityBranding[item.id].takeIf { VideoEnhancements.deArrow }
