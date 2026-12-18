@@ -61,6 +61,7 @@
     <!-- First part of the quality sheet's technical "Playing …" line ("Auto · 1920×1080 · H.264 · itag 299"):
          the quality is chosen automatically. Keep short. -->
     <string name="player_quality_auto">Auto</string>
+    <string name="video_audio_language">Idioma de audio</string>
 
     <!-- ── SponsorBlock segment categories (SponsorBlock settings in the account sheet) ── -->
     <string name="player_sb_sponsor">Patrocinio</string>
