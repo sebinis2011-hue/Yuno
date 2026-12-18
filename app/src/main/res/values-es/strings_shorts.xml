@@ -7,6 +7,8 @@
     <string name="shorts_cant_play_title">Este Short no se puede reproducir</string>
     <!-- Shorts tab: button under a load error, pill-shaped, keep short. -->
     <string name="shorts_try_again">Reintentar</string>
+    <string name="shorts_bot_check_message">YouTube necesita que confirmes que no eres un bot. Abre este Short en YouTube, completa la verificación y vuelve aquí para reintentar.</string>
+    <string name="shorts_open_youtube_verify">Abrir YouTube para verificar</string>
 
     <!-- Short notes shown at the bottom of the Shorts tab. -->
     <string name="shorts_sign_in_to_like">Inicia sesión para dar me gusta a los Shorts.</string>
