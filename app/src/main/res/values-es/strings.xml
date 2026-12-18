@@ -30,4 +30,29 @@
     <!-- %1$s is the language's own name ("Español"). -->
     <string name="language_phone_named">Idioma del teléfono (%1$s)</string>
     <string name="language_line">Solo cambia los textos de la app. Los videos, títulos y comentarios se quedan como los escribieron sus creadores.</string>
+
+    <string name="settings_shield_title">Yuno Shield</string>
+    <string name="settings_shield_footer">Filtrado local de comentarios. Es un asistente de señales, no un detector de grooming ni un veredicto. Revisa personalmente los comentarios marcados. No se envía nada a los servidores de Yuno.</string>
+    <string name="settings_shield_enable">Activar protección local</string>
+    <string name="settings_shield_enable_line">Analiza los comentarios visibles de YouTube únicamente en este dispositivo.</string>
+    <string name="settings_shield_mode">Modo de protección</string>
+    <string name="settings_shield_mode_line">El modo espectador filtra localmente. El modo propietario solo crea sugerencias locales de revisión; no verifica la propiedad del canal ni está conectado a la moderación de YouTube.</string>
+    <string name="settings_shield_viewer">Espectador</string>
+    <string name="settings_shield_owner">Propietario del canal</string>
+    <string name="settings_shield_harassment">Ocultar amenazas y acoso explícitos</string>
+    <string name="settings_shield_harassment_line">Oculta localmente los comentarios coincidentes. Puedes mostrarlos.</string>
+    <string name="settings_shield_hate">Ocultar lenguaje deshumanizante</string>
+    <string name="settings_shield_hate_line">Filtra un conjunto reducido de frases explícitas de odio y violencia.</string>
+    <string name="settings_shield_grooming">Marcar posibles patrones de grooming</string>
+    <string name="settings_shield_grooming_line">Las señales necesitan contexto y revisión humana. Una alerta no es una prueba.</string>
+    <string name="settings_shield_soften">Suavizar en vez de ocultar</string>
+    <string name="settings_shield_soften_line">Sustituye un comentario coincidente por un aviso que permite mostrarlo.</string>
+    <string name="settings_shield_queue">Cola de revisión humana</string>
+    <string name="settings_shield_queue_line">Sugerencias locales de revisión de comentarios cargados durante esta sesión.</string>
+    <string name="settings_shield_queue_empty">No hay comentarios esperando revisión.</string>
+    <string name="settings_shield_unknown_author">Autor desconocido</string>
+    <string name="settings_shield_hidden_comment">Comentario ocultado por Yuno Shield. Toca para mostrarlo.</string>
+    <string name="settings_shield_softened_comment">Comentario suavizado por Yuno Shield. Toca para mostrarlo.</string>
+    <string name="settings_shield_review_badge">Sugerido para revisión humana</string>
+
 </resources>

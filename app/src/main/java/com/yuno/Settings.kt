@@ -88,6 +88,7 @@ enum class SettingsPage(@StringRes val titleRes: Int, val icon: ImageVector) {
     Notifications(R.string.settings_notifications, SfIcons.Notifications),
     About(R.string.settings_about, Icons.Rounded.Info),
     Account(R.string.settings_account, SfIcons.Person),
+    Shield(R.string.settings_shield_title, SfIcons.Person),
 }
 
 private const val SourceUrl = "https://github.com/danielkanan/Yuno"
@@ -175,6 +176,7 @@ private fun MainPage(
         LanguageBody(search)
         NotificationsBody(player, search)
         AboutBody(player, search)
+        ShieldBody(search)
     }
     if (searching && !search.anyMatch) {
         Text(
@@ -205,6 +207,7 @@ private fun PageBody(
         SettingsPage.Notifications -> NotificationsBody(player, search)
         SettingsPage.About -> AboutBody(player, search)
         SettingsPage.Account -> AccountBody(onSignIn, onSignedOut)
+        SettingsPage.Shield -> ShieldBody(search)
     }
 }
 
@@ -526,6 +529,76 @@ private fun SponsorBlockBody(search: SettingsSearch) {
                         }
                     },
                 ) { SponsorBlock.setAction(category, SponsorBlock.Action.entries[it]) }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun ShieldBody(search: SettingsSearch) {
+    val current = YunoShieldPreferences.settings
+    SearchableSettingsGroup(
+        search,
+        header = stringResource(R.string.settings_shield_title),
+        footer = stringResource(R.string.settings_shield_footer),
+    ) {
+        val enableTitle = stringResource(R.string.settings_shield_enable)
+        row(enableTitle, stringResource(R.string.settings_shield_enable_line), "local", "comments", "privacy") {
+            ToggleRow(Icons.Rounded.Info, enableTitle, stringResource(R.string.settings_shield_enable_line), current.enabled) {
+                YunoShieldPreferences.update(enabled = it)
+            }
+        }
+        val modeTitle = stringResource(R.string.settings_shield_mode)
+        row(modeTitle, stringResource(R.string.settings_shield_mode_line), "viewer", "channel owner", "review") {
+            ChoiceRow(
+                Icons.Rounded.Info, modeTitle, stringResource(R.string.settings_shield_mode_line),
+                listOf(stringResource(R.string.settings_shield_viewer), stringResource(R.string.settings_shield_owner)),
+                if (current.mode == YunoShield.Mode.VIEWER) 0 else 1,
+                enabled = current.enabled,
+            ) { index ->
+                YunoShieldPreferences.update(mode = if (index == 0) YunoShield.Mode.VIEWER else YunoShield.Mode.CHANNEL_OWNER)
+            }
+        }
+        val harassmentTitle = stringResource(R.string.settings_shield_harassment)
+        row(harassmentTitle, stringResource(R.string.settings_shield_harassment_line), "filter", "harassment") {
+            ToggleRow(Icons.Rounded.Info, harassmentTitle, stringResource(R.string.settings_shield_harassment_line), current.hideHarassment, enabled = current.enabled) {
+                YunoShieldPreferences.update(hideHarassment = it)
+            }
+        }
+        val hateTitle = stringResource(R.string.settings_shield_hate)
+        row(hateTitle, stringResource(R.string.settings_shield_hate_line), "filter", "hate") {
+            ToggleRow(Icons.Rounded.Info, hateTitle, stringResource(R.string.settings_shield_hate_line), current.hideHate, enabled = current.enabled) {
+                YunoShieldPreferences.update(hideHate = it)
+            }
+        }
+        val groomingTitle = stringResource(R.string.settings_shield_grooming)
+        row(groomingTitle, stringResource(R.string.settings_shield_grooming_line), "safety", "human review") {
+            ToggleRow(Icons.Rounded.Info, groomingTitle, stringResource(R.string.settings_shield_grooming_line), current.flagPossibleGrooming, enabled = current.enabled) {
+                YunoShieldPreferences.update(flagPossibleGrooming = it)
+            }
+        }
+        val softenTitle = stringResource(R.string.settings_shield_soften)
+        row(softenTitle, stringResource(R.string.settings_shield_soften_line), "show", "hide locally") {
+            ToggleRow(Icons.Rounded.Info, softenTitle, stringResource(R.string.settings_shield_soften_line), current.softenRatherThanHide, enabled = current.enabled) {
+                YunoShieldPreferences.update(softenRatherThanHide = it)
+            }
+        }
+        if (current.mode == YunoShield.Mode.CHANNEL_OWNER) {
+            val queueTitle = stringResource(R.string.settings_shield_queue)
+            row(queueTitle, stringResource(R.string.settings_shield_queue_line), "review", "comments") {
+                if (YunoShieldReviewQueue.items.isEmpty()) {
+                    Text(stringResource(R.string.settings_shield_queue_empty), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = ROW_INSET, vertical = 12.dp))
+                } else {
+                    YunoShieldReviewQueue.items.toList().forEach { item ->
+                        SettingsRow(
+                            icon = Icons.Rounded.Info,
+                            title = item.author.ifBlank { stringResource(R.string.settings_shield_unknown_author) },
+                            subtitle = item.reason + "\n" + item.text.take(180),
+                            onClick = { YunoShieldReviewQueue.dismiss(item.commentId) },
+                        )
+                    }
+                }
             }
         }
     }

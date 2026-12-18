@@ -535,13 +535,13 @@ fun VideoContent(
             // Skipii's on-video controls: tonal tiles, seek step from Settings, cards in fullscreen.
             val tool = if (fullscreen) 40.dp else 36.dp
             val inset = if (fullscreen) Modifier.windowInsetsPadding(WindowInsets.displayCutout).padding(horizontal = 12.dp, vertical = 8.dp) else Modifier
-            val dropAnchors = remember { arrayOfNulls<LayoutCoordinates>(4) }
+            val dropAnchors = remember { arrayOfNulls<LayoutCoordinates>(5) }
             var dropAnchor by remember { mutableStateOf(Rect.Zero) }
             var dropRoom by remember { mutableFloatStateOf(0f) }
             fun toggleDrop(kind: DropKind, slot: Int): Boolean {
                 val box = dropAnchors[0]
                 val pill = dropAnchors[slot]
-                if (!fullscreen || box == null || pill == null || !box.isAttached || !pill.isAttached) return false
+                if (box == null || pill == null || !box.isAttached || !pill.isAttached) return false
                 dropAnchor = box.localBoundingBoxOf(pill, clipBounds = false)
                 dropRoom = box.size.height.toFloat()
                 drop = if (drop == kind) null else kind
@@ -592,6 +592,16 @@ fun VideoContent(
                                 if (!toggleDrop(DropKind.Captions, 3)) state.sheet = PlayerSheet.Captions
                             },
                         ) { ink -> Icon(Icons.Rounded.ClosedCaption, null, tint = ink, modifier = Modifier.size(tool * 0.52f)) }
+                    }
+                    if (state.audioTracks.size > 1) {
+                        OverlayPill(
+                            stringResource(R.string.video_audio_language),
+                            stringResource(R.string.video_audio_language), enabled, tool,
+                            modifier = Modifier.onGloballyPositioned { dropAnchors[4] = it },
+                        ) {
+                            touched()
+                            toggleDrop(DropKind.Audio, 4)
+                        }
                     }
                     (state.decodedHeight?.let { "${it}p" } ?: state.details?.quality)?.let { quality ->
                         OverlayPill(
@@ -670,11 +680,10 @@ fun VideoContent(
                         }
                     }
                 }
-                if (fullscreen) {
-                    QualityDrop(state, drop == DropKind.Quality, dropAnchor, dropRoom, onClose = { drop = null })
-                    SpeedDrop(state, drop == DropKind.Speed, dropAnchor, dropRoom, onClose = { drop = null })
-                    CaptionsDrop(state, drop == DropKind.Captions, dropAnchor, dropRoom, onClose = { drop = null })
-                }
+                QualityDrop(state, drop == DropKind.Quality, dropAnchor, dropRoom, onClose = { drop = null })
+                SpeedDrop(state, drop == DropKind.Speed, dropAnchor, dropRoom, onClose = { drop = null })
+                CaptionsDrop(state, drop == DropKind.Captions, dropAnchor, dropRoom, onClose = { drop = null })
+                AudioDrop(state, drop == DropKind.Audio, dropAnchor, dropRoom, onClose = { drop = null })
             }
         }
         // Portrait keeps the thin edge bar when controls are hidden; fullscreen hides the scrubber until controls (or a drag) show.
@@ -1225,7 +1234,7 @@ private fun OverlayPlay(playing: Boolean, buffering: Boolean, size: Dp, enabled:
  * instead, and the fresh frame fades in.
  */
 
-private enum class DropKind { Quality, Speed, Captions }
+private enum class DropKind { Quality, Speed, Captions, Audio }
 
 /**
  * Fullscreen's captions card (docs/design/captions.html), the quality card's twin hanging from the CC tile: Off, every
@@ -1259,6 +1268,25 @@ private fun BoxScope.CaptionsDrop(state: PlayerState, open: Boolean, anchor: Rec
             ) {
                 if (!open) return@DropRow
                 cap.pick(option.choice)
+                scope.launch { delay(420); currentClose() }
+            }
+        }
+    }
+}
+
+/** Audio-language picker. Media3 exposes only tracks that the active stream actually provides. */
+@Composable
+private fun BoxScope.AudioDrop(state: PlayerState, open: Boolean, anchor: Rect, boxHeight: Float, onClose: () -> Unit) {
+    val shown = dropShown(open)
+    if (shown <= 0f || anchor == Rect.Zero || state.audioTracks.size < 2) return
+    val currentClose by androidx.compose.runtime.rememberUpdatedState(onClose)
+    val options = remember(state.audioTracks) { state.audioTracks }
+    OverlayDrop(open, shown, anchor, boxHeight, stringResource(R.string.video_audio_language),
+        openAt = { options.indexOfFirst { it.selected }.coerceAtLeast(0) }, onClose = onClose) { scope ->
+        options.forEach { option ->
+            DropRow(title = option.title, tag = null, selected = option.selected) {
+                if (!open) return@DropRow
+                state.selectAudioTrack(option)
                 scope.launch { delay(420); currentClose() }
             }
         }

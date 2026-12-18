@@ -61,6 +61,7 @@
     <!-- First part of the quality sheet's technical "Playing …" line ("Auto · 1920×1080 · H.264 · itag 299"):
          the quality is chosen automatically. Keep short. -->
     <string name="player_quality_auto">Auto</string>
+    <string name="video_audio_language">Audio</string>
 
     <!-- ── SponsorBlock segment categories (SponsorBlock settings in the account sheet) ── -->
     <string name="player_sb_sponsor">Sponsor</string>
@@ -107,5 +108,8 @@
     <string name="lyrics_original">Original</string>
     <string name="lyrics_delete">Delete</string>
     <string name="lyrics_from_captions">Create draft from current subtitles</string>
+
+    <string name="lyrics_copy">Copy lyrics</string>
+    <string name="lyrics_copied">Lyrics copied to clipboard</string>
 
 </resources>

@@ -30,4 +30,29 @@
     <!-- %1$s is the language's own name ("Español"). -->
     <string name="language_phone_named">Phone\'s language (%1$s)</string>
     <string name="language_line">The app\'s own words. Videos, titles and comments stay as their creators wrote them.</string>
+
+    <string name="settings_shield_title">Yuno Shield</string>
+    <string name="settings_shield_footer">Local comment filtering. It is a signal assistant, not a grooming detector or a verdict. Review flagged comments yourself. Nothing is sent to Yuno servers.</string>
+    <string name="settings_shield_enable">Enable local protection</string>
+    <string name="settings_shield_enable_line">Analyze visible YouTube comments on this device only.</string>
+    <string name="settings_shield_mode">Protection mode</string>
+    <string name="settings_shield_mode_line">Viewer mode filters locally. Channel-owner mode only creates local review suggestions; channel ownership is not verified and YouTube moderation is not connected.</string>
+    <string name="settings_shield_viewer">Viewer</string>
+    <string name="settings_shield_owner">Channel owner</string>
+    <string name="settings_shield_harassment">Hide explicit threats and harassment</string>
+    <string name="settings_shield_harassment_line">Hide matching comments locally. You can reveal them.</string>
+    <string name="settings_shield_hate">Hide dehumanizing language</string>
+    <string name="settings_shield_hate_line">Filter a small set of explicit hate and violence phrases.</string>
+    <string name="settings_shield_grooming">Flag possible grooming patterns</string>
+    <string name="settings_shield_grooming_line">Signals need context and human review. A flag is not proof.</string>
+    <string name="settings_shield_soften">Soften instead of hiding</string>
+    <string name="settings_shield_soften_line">Replace a matching comment with a reveal prompt.</string>
+    <string name="settings_shield_queue">Human review queue</string>
+    <string name="settings_shield_queue_line">Local review suggestions from comments loaded in this session.</string>
+    <string name="settings_shield_queue_empty">No comments are waiting for review.</string>
+    <string name="settings_shield_unknown_author">Unknown author</string>
+    <string name="settings_shield_hidden_comment">Comment hidden by Yuno Shield. Tap to reveal.</string>
+    <string name="settings_shield_softened_comment">Comment softened by Yuno Shield. Tap to reveal.</string>
+    <string name="settings_shield_review_badge">Suggested for human review</string>
+
 </resources>
