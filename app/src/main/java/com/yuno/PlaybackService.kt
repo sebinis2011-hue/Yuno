@@ -63,56 +63,16 @@ import java.util.concurrent.Executors
 class PlaybackService : MediaSessionService() {
 
     private var session: MediaSession? = null
+    private var engine: YunoEngine? = null
     private val resolver = MoreExecutors.listeningDecorator(Executors.newFixedThreadPool(2))
 
     override fun onCreate() {
         super.onCreate()
         // The video renderer runs on AvSync's clock offset (TextureView lip sync).
         val sources = YouTubeMediaSourceFactory(this)
-        val player = ExoPlayer.Builder(this, SyncedRenderersFactory(this))
-            .setMediaSourceFactory(sources)
-            // Auto quality climbs after 2 s of buffer instead of the default 10 s, so a
-            // video that starts low reaches HD within a few seconds (YouTube-like).
-            .setTrackSelector(
-                DefaultTrackSelector(
-                    this,
-                    AdaptiveTrackSelection.Factory(
-                        /* minDurationForQualityIncreaseMs = */ 2_000,
-                        /* maxDurationForQualityDecreaseMs = */ 25_000,
-                        /* minDurationToRetainAfterDiscardMs = */ 25_000,
-                        /* bandwidthFraction = */ 0.75f,
-                    ),
-                ).apply {
-                    // YouTube's 60 fps HD rungs can need a different decoder configuration
-                    // than the 30 fps SD rungs; by default the player then drops them from
-                    // the adaptive set and Auto is stuck at 480p. Allow switching across them.
-                    setParameters(
-                        buildUponParameters()
-                            // A 1080p physical display must not hide a decodable 2160p source.
-                            // Renderer capabilities still decide which codec/resolution is safe.
-                            .setMaxVideoSize(3840, 2160)
-                            .clearViewportSizeConstraints()
-                            .setAllowVideoMixedMimeTypeAdaptiveness(true)
-                            .setAllowVideoMixedDecoderSupportAdaptiveness(true)
-                            .setAllowVideoNonSeamlessAdaptiveness(true),
-                    )
-                },
-            )
-            .setLoadControl(MemoryBudgetLoadControl(this))
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                    .build(),
-                /* handleAudioFocus = */ true,
-            )
-            .setHandleAudioBecomingNoisy(true)
-            // Keeps CPU and Wi-Fi awake while playing, so background audio isn't cut off
-            // when the phone sleeps.
-            .setWakeMode(C.WAKE_MODE_NETWORK)
-            .setSeekBackIncrementMs(SeekStep.ms)
-            .setSeekForwardIncrementMs(SeekStep.ms)
-            .build()
+        val engine = YunoEngine(this, sources, MemoryBudgetLoadControl(this))
+        this.engine = engine
+        val player = engine.player
         // Repeat-one lives in the playback service, so it also applies to background playback.
         player.repeatMode = if (RepeatPlayback.enabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         audioAnalysisClockUpdater = AudioAnalysisClockUpdater(player).also(player::addListener)
@@ -161,10 +121,10 @@ class PlaybackService : MediaSessionService() {
         watchTime?.finish()
         audioAnalysisClockUpdater?.release()
         audioAnalysisClockUpdater = null
-        session?.run {
-            player.release()
-            release()
-        }
+        // Release the engine-owned player exactly once, even if session creation failed.
+        engine?.release()
+        engine = null
+        session?.release()
         session = null
         resolver.shutdown()
         super.onDestroy()
