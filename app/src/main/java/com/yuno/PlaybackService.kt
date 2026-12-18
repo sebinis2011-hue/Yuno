@@ -192,9 +192,10 @@ private class StreamRecoverer(
     private var lastAttemptMs = 0L
 
     override fun onPlayerError(error: PlaybackException) {
-        if (error.errorCode != PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) return
         val item = player.currentMediaItem ?: return
         val id = item.mediaId
+        YunoExtractorDiagnostics.playbackFailed(id, "video", error.errorCodeName, error)
+        if (error.errorCode != PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) return
         val position = player.currentPosition
         val live = player.isCurrentMediaItemLive
         val now = android.os.SystemClock.elapsedRealtime()
