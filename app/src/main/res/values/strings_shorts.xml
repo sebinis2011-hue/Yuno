@@ -7,6 +7,8 @@
     <string name="shorts_cant_play_title">This Short can\'t play</string>
     <!-- Shorts tab: button under a load error, pill-shaped, keep short. -->
     <string name="shorts_try_again">Try again</string>
+    <string name="shorts_bot_check_message">YouTube needs you to confirm that you are not a bot. Open this Short on YouTube, complete its verification, then return and retry.</string>
+    <string name="shorts_open_youtube_verify">Open YouTube to verify</string>
 
     <!-- Short notes shown at the bottom of the Shorts tab. -->
     <string name="shorts_sign_in_to_like">Sign in to like Shorts.</string>
