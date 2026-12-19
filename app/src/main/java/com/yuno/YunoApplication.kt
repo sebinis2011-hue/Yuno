@@ -7,6 +7,7 @@ import coil.memory.MemoryCache
 import org.schabi.newpipe.extractor.NewPipe
 
 class YunoApplication : Application(), ImageLoaderFactory {
+    @Volatile private var yunoImageLoader: ImageLoader? = null
 
     /** The Shorts feed, players and bank: one per process, outliving any window. */
     val shorts by lazy { ShortsState(this, kotlinx.coroutines.MainScope()) }
@@ -66,16 +67,21 @@ class YunoApplication : Application(), ImageLoaderFactory {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         YunoDiagnostics.record(this, "app_trim_memory", "level=$level")
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            yunoImageLoader?.memoryCache?.clear()
+        }
     }
 
     override fun onLowMemory() {
         super.onLowMemory()
         YunoDiagnostics.record(this, "app_low_memory")
+        yunoImageLoader?.memoryCache?.clear()
     }
 
     // Thumbnails are in every list and the player; a short crossfade replaces pop-in.
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         .crossfade(180)
-        .memoryCache { MemoryCache.Builder(this).maxSizePercent(0.25).build() }
+        .memoryCache { MemoryCache.Builder(this).maxSizePercent(0.12).build() }
         .build()
+        .also { yunoImageLoader = it }
 }

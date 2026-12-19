@@ -25,6 +25,10 @@ object YunoDiagnostics {
             val activityManager = app.getSystemService(ActivityManager::class.java)
             val memory = ActivityManager.MemoryInfo().also(activityManager::getMemoryInfo)
             val processMemory = Debug.MemoryInfo().also(Debug::getMemoryInfo)
+            val runtime = Runtime.getRuntime()
+            val javaHeapUsedKb = (runtime.totalMemory() - runtime.freeMemory()) / 1024L
+            val javaHeapMaxKb = runtime.maxMemory() / 1024L
+            val nativeHeapAllocatedKb = Debug.getNativeHeapAllocatedSize() / 1024L
             val importance = activityManager.runningAppProcesses
                 ?.firstOrNull { it.pid == android.os.Process.myPid() }
                 ?.importance ?: -1
@@ -42,6 +46,12 @@ object YunoDiagnostics {
                 append(processMemory.nativePss)
                 append(" | dalvik_pss_kb=")
                 append(processMemory.dalvikPss)
+                append(" | java_heap_used_kb=")
+                append(javaHeapUsedKb)
+                append(" | java_heap_max_kb=")
+                append(javaHeapMaxKb)
+                append(" | native_heap_allocated_kb=")
+                append(nativeHeapAllocatedKb)
                 append(" | avail_mb=")
                 append(memory.availMem / (1024L * 1024L))
                 append(" | low_memory=")
@@ -66,6 +76,7 @@ object YunoDiagnostics {
         val activityManager = app.getSystemService(ActivityManager::class.java)
         val memory = ActivityManager.MemoryInfo().also(activityManager::getMemoryInfo)
         val processMemory = Debug.MemoryInfo().also(Debug::getMemoryInfo)
+        val runtime = Runtime.getRuntime()
         val exits = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             runCatching { activityManager.getHistoricalProcessExitReasons(app.packageName, 0, 20) }
                 .getOrDefault(emptyList())
@@ -79,6 +90,8 @@ object YunoDiagnostics {
             appendLine("Build: " + Build.DISPLAY)
             appendLine("Process: " + app.packageName + " pid=" + android.os.Process.myPid())
             appendLine("Current PSS: " + processMemory.totalPss + " KB (native=" + processMemory.nativePss + " KB, dalvik=" + processMemory.dalvikPss + " KB)")
+            appendLine("Java heap: " + (runtime.totalMemory() - runtime.freeMemory()) / 1024L + " KB used / " + runtime.maxMemory() / 1024L + " KB max")
+            appendLine("Native heap allocated: " + Debug.getNativeHeapAllocatedSize() / 1024L + " KB")
             appendLine("System available: " + memory.availMem / (1024L * 1024L) + " MB; lowMemory=" + memory.lowMemory)
             appendLine()
             appendLine("ANDROID HISTORICAL PROCESS EXITS (newest first)")
