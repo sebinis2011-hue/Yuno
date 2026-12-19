@@ -12,6 +12,11 @@ class PlaybackMemoryPolicyTest {
     }
 
     @Test
+    fun allocatorBudgetKeepsMinimumOnSmallHeapDevices() {
+        assertEquals(64L * 1024L * 1024L, PlaybackMemoryPolicy.allocatorBudgetBytes(64))
+    }
+
+    @Test
     fun playbackBuffersHaveFiniteBounds() {
         assertEquals(15_000, PlaybackMemoryPolicy.MIN_AHEAD_MS)
         assertEquals(90_000, PlaybackMemoryPolicy.MAX_BUFFER_MS)
