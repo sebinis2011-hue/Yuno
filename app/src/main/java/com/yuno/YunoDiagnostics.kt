@@ -92,7 +92,6 @@ object YunoDiagnostics {
                         "EXIT " + DateFormat.getDateTimeInstance().format(Date(exit.timestamp)) +
                             " | process=" + exit.processName +
                             " | reason=" + reasonName(exit.reason) + "(" + exit.reason + ")" +
-                            " | subreason=" + exit.subReason +
                             " | status=" + exit.status +
                             " | importance=" + exit.importance +
                             " | pss_kb=" + exit.pss +
