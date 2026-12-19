@@ -219,7 +219,33 @@ internal object PcmAudioDecoder {
         val frameBytes = channels * bytesPerSample
         val frames = input.remaining() / frameBytes
         if (frames <= 0) return FloatArray(0)
-        return FloatArray(frames) {
+        val output = FloatArray(frames)
+        copyToMono(input, channels, encoding, output, 0, frames)
+        return output
+    }
+
+    /**
+     * Downmixes directly into a reusable chunk buffer. [input] is expected to be a
+     * duplicate of the player's buffer, so advancing it never changes playback state.
+     * Returns the number of complete frames copied.
+     */
+    fun copyToMono(
+        input: ByteBuffer,
+        channels: Int,
+        encoding: Int,
+        output: FloatArray,
+        outputOffset: Int,
+        maxFrames: Int,
+    ): Int {
+        if (channels <= 0 || maxFrames <= 0 || outputOffset < 0 || outputOffset >= output.size) return 0
+        val bytesPerSample = when (encoding) {
+            C.ENCODING_PCM_16BIT -> 2
+            C.ENCODING_PCM_FLOAT -> 4
+            else -> return 0
+        }
+        val frameBytes = channels * bytesPerSample
+        val frames = minOf(input.remaining() / frameBytes, maxFrames, output.size - outputOffset)
+        repeat(frames) { frame ->
             var sum = 0f
             repeat(channels) {
                 sum += when (encoding) {
@@ -228,8 +254,9 @@ internal object PcmAudioDecoder {
                     else -> 0f
                 }
             }
-            (sum / channels).coerceIn(-1f, 1f)
+            output[outputOffset + frame] = (sum / channels).coerceIn(-1f, 1f)
         }
+        return frames
     }
 }
 
@@ -260,14 +287,20 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
 
     override fun handleBuffer(buffer: ByteBuffer) {
         if (!WhisperTinyModelManager.installed || !MediaFeatureSettings.audioAnalysisCaptureEnabled) {
+            synchronized(lock) { clearChunk(releaseBuffer = true) }
+            return
+        }
+        // Do not keep copying PCM while Whisper or frame OCR owns the native-analysis slot.
+        // The current chunk is intentionally discarded instead of building work that will be dropped.
+        if (LocalMediaAnalysisGate.isBusy()) {
             synchronized(lock) { clearChunk() }
             return
         }
         val clock = AudioPlaybackClock.snapshot
         val id = clock.videoId ?: return
         if (!clock.playing || sampleRateHz <= 0 || channelCount <= 0) return
-        val mono = PcmAudioDecoder.toMono(buffer, channelCount, encoding)
-        if (mono.isEmpty()) return
+        val input = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+        if (!input.hasRemaining()) return
 
         synchronized(lock) {
             val position = clock.estimatedPositionMs()
@@ -280,18 +313,29 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
                 submitChunk()
                 clearChunk()
             }
-            if (sampleCount == 0) {
-                videoId = id
-                chunkStartMs = position
-                chunkSpeed = clock.speed
-                samples = FloatArray(sampleRateHz * CHUNK_SECONDS)
-            }
-            var offset = 0
-            while (offset < mono.size) {
-                val copy = min(mono.size - offset, samples.size - sampleCount)
-                mono.copyInto(samples, sampleCount, offset, offset + copy)
-                sampleCount += copy
-                offset += copy
+
+            var consumedFrames = 0
+            while (input.hasRemaining()) {
+                if (sampleCount == 0) {
+                    videoId = id
+                    chunkStartMs = position +
+                        (consumedFrames * 1_000.0 / sampleRateHz * clock.speed).toLong()
+                    chunkSpeed = clock.speed
+                    if (samples.size != sampleRateHz * CHUNK_SECONDS) {
+                        samples = FloatArray(sampleRateHz * CHUNK_SECONDS)
+                    }
+                }
+                val copied = PcmAudioDecoder.copyToMono(
+                    input = input,
+                    channels = channelCount,
+                    encoding = encoding,
+                    output = samples,
+                    outputOffset = sampleCount,
+                    maxFrames = samples.size - sampleCount,
+                )
+                if (copied <= 0) break
+                sampleCount += copied
+                consumedFrames += copied
                 if (sampleCount == samples.size) {
                     submitChunk()
                     clearChunk()
@@ -312,12 +356,12 @@ class LocalAudioAnalysisTap : TeeAudioProcessor.AudioBufferSink {
         )
     }
 
-    private fun clearChunk() {
+    private fun clearChunk(releaseBuffer: Boolean = false) {
         videoId = null
         chunkStartMs = 0L
         chunkSpeed = 1f
         sampleCount = 0
-        samples = FloatArray(0)
+        if (releaseBuffer) samples = FloatArray(0)
     }
 
     private companion object {
@@ -338,6 +382,7 @@ private data class TimedAudioTranscription(
 private object LocalMediaAnalysisGate {
     private val busy = AtomicBoolean(false)
     fun tryAcquire(): Boolean = busy.compareAndSet(false, true)
+    fun isBusy(): Boolean = busy.get()
     fun release() { busy.set(false) }
 }
 
