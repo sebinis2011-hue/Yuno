@@ -123,6 +123,34 @@ class MediaFeaturesTest {
     }
 
     @Test
+    fun pcmDownmixCopiesIntoReusableBufferWithoutAdvancingPlayerBuffer() {
+        val buffer = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+        buffer.putShort(16_384.toShort())
+        buffer.putShort(16_384.toShort())
+        buffer.putShort((-16_384).toShort())
+        buffer.putShort(16_384.toShort())
+        buffer.flip()
+        val originalPosition = buffer.position()
+        val output = FloatArray(4) { -1f }
+
+        val copied = PcmAudioDecoder.copyToMono(
+            input = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN),
+            channels = 2,
+            encoding = androidx.media3.common.C.ENCODING_PCM_16BIT,
+            output = output,
+            outputOffset = 1,
+            maxFrames = 2,
+        )
+
+        assertEquals(2, copied)
+        assertEquals(originalPosition, buffer.position())
+        assertEquals(-1f, output[0], 0.0001f)
+        assertEquals(0.5f, output[1], 0.0001f)
+        assertEquals(0f, output[2], 0.0001f)
+        assertEquals(-1f, output[3], 0.0001f)
+    }
+
+    @Test
     fun lrcFormatterRoundTripsTimedCues() {
         val expected = listOf(
             CaptionCue(1_230L, 2_500L, "First lyric"),
