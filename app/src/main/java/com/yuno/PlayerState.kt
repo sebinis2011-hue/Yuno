@@ -93,8 +93,15 @@ class PlayerState(private val scope: CoroutineScope) {
                 syncFromPlayer()
                 if (failed != null && failed.first == current?.id) {
                     botCheck = failed.second is org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
-                    error = if (failed.second.message == "YouTube refused the stream") "YouTube refused the stream. Try again."
-                    else YouTube.friendlyError(failed.second)
+                    error = when (val failure = failed.second) {
+                        is StreamHttpFailure -> if (failure.statusCode == 429) {
+                            "YouTube is temporarily rate limiting playback. Wait a moment and retry."
+                        } else {
+                            "YouTube refused the stream (HTTP ${failure.statusCode}). Try again."
+                        }
+                        else -> if (failure.message == "YouTube refused the stream") "YouTube refused the stream. Try again."
+                            else YouTube.friendlyError(failure)
+                    }
                     isBuffering = false
                 }
             }

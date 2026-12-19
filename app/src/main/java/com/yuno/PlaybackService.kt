@@ -158,10 +158,11 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                val httpStatus = error.httpStatusCode()
                 YunoDiagnostics.record(
                     this@PlaybackService,
                     "player_error",
-                    "code=${error.errorCode}; name=${error.errorCodeName}; message=${error.message}",
+                    "code=${error.errorCode}; name=${error.errorCodeName}; http_status=${httpStatus ?: "unknown"}; message=${error.message}",
                 )
             }
         })
@@ -273,6 +274,18 @@ object StreamRecovery {
         internal set
 }
 
+internal class StreamHttpFailure(val statusCode: Int) : java.io.IOException("YouTube HTTP $statusCode")
+
+private fun PlaybackException.httpStatusCode(): Int? {
+    var cause: Throwable? = this
+    repeat(16) {
+        val response = cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
+        if (response != null) return response.responseCode
+        cause = cause?.cause ?: return null
+    }
+    return null
+}
+
 /**
  * YouTube refuses a stream URL (HTTP 403) once it expires or the phone's address changes —
  * mobile data does that mid-video without the default network changing. Fetches fresh
@@ -295,6 +308,16 @@ private class StreamRecoverer(
         if (error.errorCode != PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) return
         val item = player.currentMediaItem ?: return
         val id = item.mediaId
+        val status = error.httpStatusCode()
+        // Refresh only statuses that plausibly mean the signed stream URL/range is stale.
+        // A 429 is a provider rate limit, not an expired URL: retrying extraction immediately
+        // only adds load and can prolong the block.
+        if (status != null && status !in RETRYABLE_HTTP_STATUSES) {
+            StreamRecovery.recovering = null
+            StreamRecovery.failed = id to StreamHttpFailure(status)
+            Log.w("Yuno", "stream request for $id returned HTTP $status; not re-extracting")
+            return
+        }
         val position = player.currentPosition
         val live = player.isCurrentMediaItemLive
         val now = android.os.SystemClock.elapsedRealtime()
@@ -308,6 +331,8 @@ private class StreamRecoverer(
             }
         } else if (id == lastId && position < lastPositionMs + PROGRESS_MS) {
             Log.w("Yuno", "stream refused again for $id at ${position / 1000}s; giving up")
+            StreamRecovery.recovering = null
+            StreamRecovery.failed = id to java.io.IOException("YouTube refused the stream")
             return
         }
         lastId = id
@@ -346,6 +371,7 @@ private class StreamRecoverer(
     }
 
     private companion object {
+        val RETRYABLE_HTTP_STATUSES = setOf(403, 404, 410, 416)
         const val PROGRESS_MS = 30_000L
         const val LIVE_RETRY_MS = 15_000L
     }
@@ -474,25 +500,37 @@ private class WatchTimeReporter(private val player: ExoPlayer) : Player.Listener
 }
 
 /**
- * Keeps the last 3 minutes of the video in memory (rewinds and replays within them are
- * instant) and loads ahead as far as a memory budget allows, topping up continuously.
- *
- * The budget covers the back buffer too (the allocator counts both), so it is 60% of the
- * app's large heap (largeHeap is on): ~300 MB on a Pixel. At 1080p (~7 Mbps) that is 3 min
- * behind + ~2 min ahead; far more ahead at lower qualities.
- * However full the budget, the player always loads [MIN_AHEAD_MS] ahead, so a full back
- * buffer can never starve playback.
- * Starting needs 1 s of media (2 s after a stall): at 1080p60 that halves what must download
- * before the first frame.
+ * Bounds the main player's allocator independently from the process large-heap limit.
+ * The former 60% large-heap target plus a three-minute back buffer let media samples
+ * crowd out Compose, thumbnails and optional on-device analysis during long playback.
  */
+internal object PlaybackMemoryPolicy {
+    const val MIN_AHEAD_MS = 15_000
+    const val MAX_BUFFER_MS = 90_000
+    const val BACK_BUFFER_MS = 30_000
+
+    private const val MIN_ALLOCATOR_BYTES = 64L * 1024L * 1024L
+    private const val MAX_ALLOCATOR_BYTES = 128L * 1024L * 1024L
+
+    fun allocatorBudgetBytes(largeMemoryClassMb: Int): Long =
+        (largeMemoryClassMb.coerceAtLeast(1).toLong() * 1024L * 1024L / 4L)
+            .coerceIn(MIN_ALLOCATOR_BYTES, MAX_ALLOCATOR_BYTES)
+}
+
 @OptIn(UnstableApi::class)
 private class MemoryBudgetLoadControl(
     context: Context,
-    private val budgetBytes: Long = context.getSystemService(ActivityManager::class.java)
-        .largeMemoryClass * 1024L * 1024L * 60 / 100,
+    private val budgetBytes: Long = PlaybackMemoryPolicy.allocatorBudgetBytes(
+        context.getSystemService(ActivityManager::class.java).largeMemoryClass,
+    ),
     private val inner: DefaultLoadControl = DefaultLoadControl.Builder()
-        .setBufferDurationsMs(MIN_AHEAD_MS, Int.MAX_VALUE, 1_000, 2_000)
-        .setBackBuffer(BACK_BUFFER_MS, /* retainBackBufferFromKeyframe = */ true)
+        .setBufferDurationsMs(
+            PlaybackMemoryPolicy.MIN_AHEAD_MS,
+            PlaybackMemoryPolicy.MAX_BUFFER_MS,
+            1_000,
+            2_000,
+        )
+        .setBackBuffer(PlaybackMemoryPolicy.BACK_BUFFER_MS, /* retainBackBufferFromKeyframe = */ false)
         .setTargetBufferBytes(budgetBytes.toInt())
         .build(),
 ) : LoadControl {
@@ -521,15 +559,11 @@ private class MemoryBudgetLoadControl(
 
     override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {
         // Media time drains faster at higher speeds; keep the same wall-clock cushion.
-        val minAheadUs = (MIN_AHEAD_MS * 1_000L * maxOf(1f, parameters.playbackSpeed)).toLong()
+        val minAheadUs = (PlaybackMemoryPolicy.MIN_AHEAD_MS * 1_000L * maxOf(1f, parameters.playbackSpeed)).toLong()
         if (parameters.bufferedDurationUs < minAheadUs) return true
         return inner.getAllocator(parameters.playerId).totalBytesAllocated < budgetBytes
     }
 
-    companion object {
-        const val MIN_AHEAD_MS = 15_000
-        const val BACK_BUFFER_MS = 3 * 60_000
-    }
 }
 
 /**
