@@ -1,5 +1,7 @@
 package com.yuno
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -89,6 +91,7 @@ enum class SettingsPage(@StringRes val titleRes: Int, val icon: ImageVector) {
     About(R.string.settings_about, Icons.Rounded.Info),
     Account(R.string.settings_account, SfIcons.Person),
     Shield(R.string.settings_shield_title, SfIcons.Person),
+    Diagnostics(R.string.settings_diagnostics_title, Icons.Rounded.BugReport),
 }
 
 private const val SourceUrl = "https://github.com/danielkanan/Yuno"
@@ -177,6 +180,7 @@ private fun MainPage(
         NotificationsBody(player, search)
         AboutBody(player, search)
         ShieldBody(search)
+        DiagnosticsBody(search)
     }
     if (searching && !search.anyMatch) {
         Text(
@@ -208,6 +212,7 @@ private fun PageBody(
         SettingsPage.About -> AboutBody(player, search)
         SettingsPage.Account -> AccountBody(onSignIn, onSignedOut)
         SettingsPage.Shield -> ShieldBody(search)
+        SettingsPage.Diagnostics -> DiagnosticsBody(search)
     }
 }
 
@@ -713,6 +718,76 @@ private fun NotificationsBody(player: PlayerState, search: SettingsSearch) {
                 ) { player.actionMessage = it }
             })
         }
+    }
+}
+
+
+@Composable
+private fun DiagnosticsBody(search: SettingsSearch) {
+    val context = LocalContext.current
+    var report by remember { mutableStateOf(YunoDiagnostics.report(context)) }
+    val lines = report.lineSequence().filter { it.isNotBlank() }.toList()
+    val exitCount = lines.count { it.startsWith("EXIT ") }
+    val eventCount = lines.count { it.startsWith("EVENT ") }
+
+    SearchableSettingsGroup(
+        search,
+        header = stringResource(R.string.settings_diagnostics_title),
+        footer = stringResource(R.string.settings_diagnostics_footer),
+    ) {
+        val refreshTitle = stringResource(R.string.settings_diagnostics_refresh)
+        val refreshLine = stringResource(R.string.settings_diagnostics_refresh_line)
+        row(refreshTitle, refreshLine, "logs", "background", "memory", "exit", "process") {
+            SettingsRow(
+                icon = Icons.Rounded.BugReport,
+                title = refreshTitle,
+                subtitle = refreshLine,
+                onClick = { report = YunoDiagnostics.report(context) },
+            )
+        }
+    }
+
+    Column(Modifier.padding(horizontal = 20.dp)) {
+        Text(
+            stringResource(R.string.settings_diagnostics_summary, exitCount, eventCount),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(vertical = 12.dp),
+        )
+        SettingsGroup {
+            val copyTitle = stringResource(R.string.settings_diagnostics_copy)
+            val copyLine = stringResource(R.string.settings_diagnostics_copy_line)
+            SettingsRow(
+                icon = Icons.Rounded.Code,
+                title = copyTitle,
+                subtitle = copyLine,
+                onClick = {
+                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    clipboard?.setPrimaryClip(ClipData.newPlainText("Yuno diagnostics", report))
+                    Toast.makeText(context, R.string.settings_diagnostics_copied, Toast.LENGTH_SHORT).show()
+                },
+            )
+            RowDivider()
+            val shareTitle = stringResource(R.string.settings_diagnostics_share)
+            val shareLine = stringResource(R.string.settings_diagnostics_share_line)
+            SettingsRow(
+                icon = Icons.Rounded.Info,
+                title = shareTitle,
+                subtitle = shareLine,
+                onClick = {
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_SUBJECT, "Yuno background diagnostics")
+                        .putExtra(Intent.EXTRA_TEXT, report)
+                    context.openOrSay(Intent.createChooser(send, null)) {}
+                },
+            )
+        }
+        Text(
+            report,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 16.dp, bottom = 24.dp),
+        )
     }
 }
 

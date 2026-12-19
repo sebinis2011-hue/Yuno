@@ -31,6 +31,17 @@
     <string name="language_phone_named">Phone\'s language (%1$s)</string>
     <string name="language_line">The app\'s own words. Videos, titles and comments stay as their creators wrote them.</string>
 
+    <string name="settings_diagnostics_title">Diagnostics</string>
+    <string name="settings_diagnostics_footer">Local playback and Android process-exit diagnostics. Reports stay on this device until you choose to share them. No Shizuku or root access is required.</string>
+    <string name="settings_diagnostics_refresh">Refresh report</string>
+    <string name="settings_diagnostics_refresh_line">Read recent playback events, memory snapshots and Android exit records.</string>
+    <string name="settings_diagnostics_summary">Android exit records: %1$d · Recorded events: %2$d</string>
+    <string name="settings_diagnostics_copy">Copy report</string>
+    <string name="settings_diagnostics_copy_line">Copy the report so it can be reviewed or attached to an issue.</string>
+    <string name="settings_diagnostics_share">Share report</string>
+    <string name="settings_diagnostics_share_line">Choose where to send the report. Nothing is uploaded automatically.</string>
+    <string name="settings_diagnostics_copied">Diagnostics copied</string>
+
     <string name="settings_shield_title">Yuno Shield</string>
     <string name="settings_shield_footer">Local comment filtering. It is a signal assistant, not a grooming detector or a verdict. Review flagged comments yourself. Nothing is sent to Yuno servers.</string>
     <string name="settings_shield_enable">Enable local protection</string>

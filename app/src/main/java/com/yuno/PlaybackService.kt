@@ -64,9 +64,24 @@ class PlaybackService : MediaSessionService() {
 
     private var session: MediaSession? = null
     private val resolver = MoreExecutors.listeningDecorator(Executors.newFixedThreadPool(2))
+    private val diagnosticsHandler = Handler(Looper.getMainLooper())
+    private val diagnosticsHeartbeat = object : Runnable {
+        override fun run() {
+            val player = session?.player
+            if (player != null) {
+                YunoDiagnostics.record(
+                    this@PlaybackService,
+                    "playback_heartbeat",
+                    "state=${player.playbackState}; playing=${player.isPlaying}; playWhenReady=${player.playWhenReady}; hasItem=${player.currentMediaItem != null}",
+                )
+                diagnosticsHandler.postDelayed(this, 60_000L)
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
+        YunoDiagnostics.record(this, "playback_service_created")
         // The video renderer runs on AvSync's clock offset (TextureView lip sync).
         val sources = YouTubeMediaSourceFactory(this)
         val player = ExoPlayer.Builder(this, SyncedRenderersFactory(this))
@@ -129,10 +144,33 @@ class PlaybackService : MediaSessionService() {
         resumeSaver = ResumeSaver(player).also(player::addListener)
         player.addListener(SessionSaver())
         watchTime = WatchTimeReporter(player).also(player::addListener)
+        player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                YunoDiagnostics.record(
+                    this@PlaybackService,
+                    "player_state",
+                    "state=$playbackState; playing=${player.isPlaying}; playWhenReady=${player.playWhenReady}",
+                )
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                YunoDiagnostics.record(this@PlaybackService, "player_is_playing", "playing=$isPlaying")
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                YunoDiagnostics.record(
+                    this@PlaybackService,
+                    "player_error",
+                    "code=${error.errorCode}; name=${error.errorCodeName}; message=${error.message}",
+                )
+            }
+        })
         session = MediaSession.Builder(this, player)
             .setSessionActivity(openApp)
             .setCallback(SessionCallback())
             .build()
+        diagnosticsHandler.postDelayed(diagnosticsHeartbeat, 60_000L)
+        YunoDiagnostics.record(this, "playback_session_ready")
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -146,9 +184,25 @@ class PlaybackService : MediaSessionService() {
             Log.i("Yuno", "an older window's task was removed; still open in task $open, playing on")
             return
         }
-        // Swiping the app away from Recents pauses and ends the session, playing or not
-        // (Derek, 2026-10-10; it used to keep playing). onDestroy saves the resume point.
-        Log.i("Yuno", "task removed: pausing and stopping")
+        val player = session?.player
+        val activePlayback = player != null &&
+            player.playWhenReady &&
+            player.playbackState != Player.STATE_IDLE &&
+            player.playbackState != Player.STATE_ENDED
+        if (activePlayback) {
+            // Removing the launcher task is not a request to stop an active media session.
+            // Keep the MediaSessionService alive; Android can still reclaim it under severe
+            // pressure, but the task swipe itself must not tear down playback.
+            YunoDiagnostics.record(
+                this,
+                "task_removed_keep_playing",
+                "state=${player?.playbackState}; playing=${player?.isPlaying}; playWhenReady=${player?.playWhenReady}",
+            )
+            Log.i("Yuno", "task removed while playback active: keeping media session alive")
+            return
+        }
+        YunoDiagnostics.record(this, "task_removed_stop_idle_service")
+        Log.i("Yuno", "task removed while idle: stopping service")
         pauseAllPlayersAndStopSelf()
     }
 
@@ -157,6 +211,12 @@ class PlaybackService : MediaSessionService() {
     private var audioAnalysisClockUpdater: AudioAnalysisClockUpdater? = null
 
     override fun onDestroy() {
+        YunoDiagnostics.record(
+            this,
+            "playback_service_destroyed",
+            "state=${session?.player?.playbackState}; playing=${session?.player?.isPlaying}; playWhenReady=${session?.player?.playWhenReady}",
+        )
+        diagnosticsHandler.removeCallbacks(diagnosticsHeartbeat)
         resumeSaver?.saveNow()
         watchTime?.finish()
         audioAnalysisClockUpdater?.release()
