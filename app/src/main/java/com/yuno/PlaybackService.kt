@@ -72,7 +72,7 @@ class PlaybackService : MediaSessionService() {
                 YunoDiagnostics.record(
                     this@PlaybackService,
                     "playback_heartbeat",
-                    "state=${player.playbackState}; playing=${player.isPlaying}; playWhenReady=${player.playWhenReady}; item=${player.currentMediaItem?.mediaId?.take(48) ?: "none"}",
+                    "state=${player.playbackState}; playing=${player.isPlaying}; playWhenReady=${player.playWhenReady}; hasItem=${player.currentMediaItem != null}",
                 )
                 diagnosticsHandler.postDelayed(this, 60_000L)
             }

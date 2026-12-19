@@ -5,7 +5,6 @@ import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
 import android.os.Debug
-import android.os.SystemClock
 import java.text.DateFormat
 import java.util.Date
 
@@ -31,6 +30,7 @@ object YunoDiagnostics {
                 ?.importance ?: -1
             val safeDetail = detail.replace('\n', ' ').replace('\r', ' ').take(240)
             val line = buildString {
+                append("EVENT ")
                 append(System.currentTimeMillis())
                 append(" | ")
                 append(event.take(64))
