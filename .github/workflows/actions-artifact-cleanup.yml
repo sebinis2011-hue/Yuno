@@ -1,0 +1,171 @@
+name: Actions artifact cleanup
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Preview only. Set to false only after reviewing the dry-run report."
+        required: true
+        type: boolean
+        default: true
+      retention_days:
+        description: "Delete only artifacts older than this many days."
+        required: true
+        type: number
+        default: 30
+
+permissions:
+  contents: read
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Preview or delete old artifacts across owned repositories
+        env:
+          GH_TOKEN: ${{ secrets.ACTIONS_CLEANUP_TOKEN }}
+          OWNER: sebinis2011-hue
+          DRY_RUN: ${{ inputs.dry_run }}
+          RETENTION_DAYS: ${{ inputs.retention_days }}
+        run: |
+          python3 <<'PY'
+          import datetime, json, os, re, sys, urllib.error, urllib.parse, urllib.request
+
+          token = os.environ.get("GH_TOKEN", "")
+          if not token:
+              raise SystemExit("Missing ACTIONS_CLEANUP_TOKEN repository secret.")
+
+          owner = os.environ["OWNER"]
+          dry_run = os.environ.get("DRY_RUN", "true").lower() == "true"
+          retention_days = int(float(os.environ.get("RETENTION_DAYS", "30")))
+          if retention_days < 1:
+              raise SystemExit("RETENTION_DAYS must be at least 1.")
+
+          api = "https://api.github.com"
+          headers = {
+              "Accept": "application/vnd.github+json",
+              "Authorization": "Bearer " + token,
+              "X-GitHub-Api-Version": "2022-11-28",
+              "User-Agent": "actions-artifact-cleanup"
+          }
+
+          def request(url, method="GET"):
+              req = urllib.request.Request(url, headers=headers, method=method)
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as response:
+                      body = response.read()
+                      return json.loads(body) if body else {}, response.headers.get("Link", "")
+              except urllib.error.HTTPError as exc:
+                  detail = exc.read().decode("utf-8", "replace")[:500]
+                  raise RuntimeError(f"GitHub API {method} {url} failed: HTTP {exc.code}: {detail}")
+
+          def pages(path):
+              url = api + path
+              while url:
+                  data, link = request(url)
+                  yield data
+                  match = re.search(r'<([^>]+)>;\s*rel="next"', link)
+                  url = match.group(1) if match else None
+
+          def iso(value):
+              if not value:
+                  return datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
+              return datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+          now = datetime.datetime.now(datetime.timezone.utc)
+          cutoff = now - datetime.timedelta(days=retention_days)
+          repos = []
+          for page in pages(f"/users/{owner}/repos?type=owner&per_page=100&sort=updated"):
+              repos.extend(page)
+
+          candidates = []
+          scanned = 0
+          errors = []
+          for repo in repos:
+              if repo.get("archived"):
+                  continue
+              full_name = repo["full_name"]
+              artifacts = []
+              try:
+                  for page in pages(f"/repos/{full_name}/actions/artifacts?per_page=100"):
+                      artifacts.extend(page.get("artifacts", []))
+              except Exception as exc:
+                  errors.append(str(exc))
+                  continue
+              scanned += len(artifacts)
+
+              protected_runs = set()
+              repo_key = repo["name"].lower()
+              keep_count = 2 if repo_key == "yuno" else (1 if repo_key in ("chaldeatranslator", "chaldea-translator") else 0)
+              if keep_count:
+                  run_dates = {}
+                  for artifact in artifacts:
+                      run = artifact.get("workflow_run") or {}
+                      run_id = run.get("id")
+                      if run_id is not None:
+                          run_dates[run_id] = max(run_dates.get(run_id, ""), run.get("created_at") or artifact.get("created_at") or "")
+                  newest_runs = sorted(run_dates, key=lambda rid: iso(run_dates[rid]), reverse=True)[:keep_count]
+                  protected_runs = set(newest_runs)
+
+              for artifact in artifacts:
+                  if artifact.get("expired"):
+                      continue
+                  created = iso(artifact.get("created_at"))
+                  run = artifact.get("workflow_run") or {}
+                  run_id = run.get("id")
+                  protected = run_id in protected_runs
+                  if created < cutoff and not protected:
+                      candidates.append({
+                          "repo": full_name,
+                          "id": artifact["id"],
+                          "name": artifact.get("name", "(unnamed)"),
+                          "size": int(artifact.get("size_in_bytes", 0)),
+                          "created": artifact.get("created_at", ""),
+                          "run_id": run_id
+                      })
+
+          candidates.sort(key=lambda item: (item["repo"], item["created"]))
+          total_bytes = sum(item["size"] for item in candidates)
+          deleted = 0
+          failed = []
+          print(f"MODE: {'DRY RUN' if dry_run else 'DELETE'}")
+          print(f"Repositories inspected: {len(repos)}")
+          print(f"Artifacts inspected: {scanned}")
+          print(f"Age cutoff: {cutoff.isoformat()} ({retention_days} days)")
+          print(f"Artifacts matching cleanup: {len(candidates)} ({total_bytes / 1024 / 1024:.1f} MiB)")
+          for item in candidates:
+              label = f"{item['repo']} | {item['name']} | {item['created']} | {item['size'] / 1024 / 1024:.1f} MiB"
+              if dry_run:
+                  print("WOULD DELETE: " + label)
+              else:
+                  try:
+                      request(api + f"/repos/{item['repo']}/actions/artifacts/{item['id']}", method="DELETE")
+                      deleted += 1
+                      print("DELETED: " + label)
+                  except Exception as exc:
+                      failed.append(str(exc))
+                      print("FAILED: " + label + " | " + str(exc))
+
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a", encoding="utf-8") as out:
+                  out.write("# Actions artifact cleanup\n\n")
+                  out.write(f"- Mode: **{'DRY RUN' if dry_run else 'DELETE'}**\n")
+                  out.write(f"- Repositories inspected: {len(repos)}\n")
+                  out.write(f"- Artifacts inspected: {scanned}\n")
+                  out.write(f"- Matching artifacts: {len(candidates)} ({total_bytes / 1024 / 1024:.1f} MiB)\n")
+                  out.write(f"- Deleted: {deleted}\n")
+                  out.write(f"- Errors: {len(errors) + len(failed)}\n\n")
+                  out.write("| Repository | Artifact | Created | Size (MiB) | Action |\n|---|---|---|---:|---|\n")
+                  for item in candidates:
+                      action = "Would delete" if dry_run else "Deleted"
+                      out.write(f"| {item['repo']} | {item['name']} | {item['created']} | {item['size'] / 1024 / 1024:.1f} | {action} |\n")
+                  if errors or failed:
+                      out.write("\n## Errors\n")
+                      for error in errors + failed:
+                          out.write(f"- {error}\n")
+
+          if errors or failed:
+              raise SystemExit(f"Completed with {len(errors)} repository errors and {len(failed)} deletion errors.")
+          PY
