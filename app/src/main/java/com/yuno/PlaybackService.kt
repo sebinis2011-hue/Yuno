@@ -517,6 +517,7 @@ internal object PlaybackMemoryPolicy {
             .coerceIn(MIN_ALLOCATOR_BYTES, MAX_ALLOCATOR_BYTES)
 }
 
+@OptIn(UnstableApi::class)
 private class MemoryBudgetLoadControl(
     context: Context,
     private val budgetBytes: Long = PlaybackMemoryPolicy.allocatorBudgetBytes(
